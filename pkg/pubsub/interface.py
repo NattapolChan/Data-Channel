@@ -3,20 +3,22 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, List
 
+
 @dataclass(frozen=True)
 class Message:
     topic: str
     payload: bytes
 
+
 Handler = Callable[[Message], None]
-Undeclare = Callable[[], None]
+
 
 class Delivery(Enum):
-    RELAX = "relax"      # for telemetry: allow drop under congestion
+    RELAX = "relax"        # telemetry: drop under congestion
     RELIABLE = "reliable"  # commands/status: block until queued, never drop
 
-class PubSub(ABC):
 
+class PubSub(ABC):
     @abstractmethod
     def start(self, listen_endpoint: str, connect_peers: List[str]) -> int: ...
 
@@ -24,13 +26,13 @@ class PubSub(ABC):
     def publish(self, topic: str, payload: bytes, delivery: Delivery = Delivery.RELAX) -> None: ...
 
     @abstractmethod
-    def subscribe(self, topic: str, handler: Handler) -> Undeclare: ...
+    def subscribe(self, topic: str, handler: Handler) -> None: ...
 
     @abstractmethod
-    def declare_liveliness(self, key: str) -> Undeclare: ...
+    def declare_liveliness(self, key: str) -> None: ...
 
     @abstractmethod
-    def watch_liveliness(self, key: str, on_change: Callable[[bool], None]) -> Undeclare: ...
+    def watch_liveliness(self, key: str, on_change: Callable[[bool], None]) -> None: ...
 
     @abstractmethod
     def peers(self) -> List[str]: ...

@@ -79,4 +79,4 @@ All payloads are using protobuf and decoded to JSON during display.
 | `robot/{id}/sensor` | Robot | Player, User | Raw sensor telemetry (1 Hz): `{"state": 25.5, "ts_ns": ...}` |
 | `robot/{id}/command` | User | Robot | Control commands: `{"command": "forward" \| "stop", "session_token": "..."}` |
 | `robot/{id}/processed` | Player | User | Analyzed data: `{"state": 25.5, "status": "normal", "ts_ns": ...}` |
-| `robot/{id}/status` | Any | All | Lifecycle, acks, disconnect events, and User -> Player data: `{"source": "robot" \| "player" \| "user", "type": "...", "ts_ns": ...}`. Receivers ignore their own `source`. |
+| `robot/{id}/status` | Any | All | Lifecycle, acks, disconnect events, and User -> Player data: `{"source": "robot" \| "player" \| "user", "type": "...", "ts_ns": ...}`. A node never receives its own messages (Zenoh `Locality.REMOTE`). |

@@ -8,6 +8,7 @@ import time
 from pkg import config, topics
 from pkg.codec import ProcessedData, SensorData, StatusEvent, to_json
 from pkg.pubsub import Delivery, Message, PubSub
+from pkg.pubsub.zenoh_impl import ZenohPubSub
 
 log = logging.getLogger("player")
 
@@ -74,7 +75,6 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                         format=f"%(asctime)s player[{args.robot_id}] %(message)s")
 
-    from pkg.pubsub.zenoh_impl import ZenohPubSub
     ps = ZenohPubSub()
     try:
         port = ps.start(f"tcp/{args.listen_host}:{args.listen_port}", [])
