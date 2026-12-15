@@ -13,6 +13,14 @@ service ControlService {
   rpc DisconnectFromRobot(DisconnectRequest) returns (DisconnectResponse);
 }
 
+enum RobotStatus {
+  ROBOT_STATUS_UNSPECIFIED = 0;
+  ROBOT_STATUS_OFFLINE = 1;
+  ROBOT_STATUS_ONLINE = 2;
+  ROBOT_STATUS_CONNECTING = 3;
+  ROBOT_STATUS_IN_SESSION = 4;
+}
+
 // Robot <-> Cloud Stream Messages
 message RobotEvent {
   oneof event {
@@ -24,19 +32,19 @@ message RobotEvent {
 
 message RegisterRobotRequest {
   string robot_id = 1;
-  string mesh_endpoint = 2;
+  string instance_id = 2; // UUID per process start
   map<string, string> metadata = 3;
 }
 
 message Heartbeat {
-  string robot_id = 1;
-  int64 timestamp_ns = 2;
+  int64 timestamp_ns = 1;
 }
 
 message MeshReadyAck {
   string session_id = 1;
   bool success = 2;
   string error_message = 3;
+  string robot_endpoint = 4;
 }
 
 message CloudDirective {
@@ -50,13 +58,13 @@ message CloudDirective {
 message RegisterRobotAck {
   bool accepted = 1;
   string error_message = 2;
+  int64 heartbeat_interval_ms = 3;
 }
 
 message StartMeshDirective {
   string session_id = 1;
   string session_token = 2;
   string player_endpoint = 3;
-  string user_endpoint = 4;
 }
 
 message StopMeshDirective {
@@ -69,7 +77,7 @@ message ListRobotsRequest {}
 
 message RobotInfo {
   string robot_id = 1;
-  string status = 2;
+  RobotStatus status = 2;
   int64 last_heartbeat_ns = 3;
 }
 
@@ -80,7 +88,6 @@ message ListRobotsResponse {
 message ConnectToRobotRequest {
   string robot_id = 1;
   string user_id = 2;
-  string user_mesh_endpoint = 3;
 }
 
 message ConnectToRobotResponse {
@@ -93,6 +100,7 @@ message ConnectToRobotResponse {
 message DisconnectRequest {
   string session_id = 1;
   string robot_id = 2;
+  string session_token = 3;
 }
 
 message DisconnectResponse {
