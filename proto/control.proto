@@ -1,0 +1,100 @@
+syntax = "proto3";
+
+package robotchannel.v1;
+
+option go_package = "github.com/NattapolChan/GeneralRobotics-TakeHome/gen/go/control/v1;controlv1";
+
+service ControlService {
+  // Bidirectional stream: for registration, heartbeats, and mesh directives.
+  rpc RobotStream(stream RobotEvent) returns (stream CloudDirective);
+
+  rpc ListRobots(ListRobotsRequest) returns (ListRobotsResponse);
+  rpc ConnectToRobot(ConnectToRobotRequest) returns (ConnectToRobotResponse);
+  rpc DisconnectFromRobot(DisconnectRequest) returns (DisconnectResponse);
+}
+
+// Robot <-> Cloud Stream Messages
+message RobotEvent {
+  oneof event {
+    RegisterRobotRequest register = 1;
+    Heartbeat heartbeat = 2;
+    MeshReadyAck mesh_ready = 3;
+  }
+}
+
+message RegisterRobotRequest {
+  string robot_id = 1;
+  string mesh_endpoint = 2;
+  map<string, string> metadata = 3;
+}
+
+message Heartbeat {
+  string robot_id = 1;
+  int64 timestamp_ns = 2;
+}
+
+message MeshReadyAck {
+  string session_id = 1;
+  bool success = 2;
+  string error_message = 3;
+}
+
+message CloudDirective {
+  oneof directive {
+    RegisterRobotAck register_ack = 1;
+    StartMeshDirective start_mesh = 2;
+    StopMeshDirective stop_mesh = 3;
+  }
+}
+
+message RegisterRobotAck {
+  bool accepted = 1;
+  string error_message = 2;
+}
+
+message StartMeshDirective {
+  string session_id = 1;
+  string session_token = 2;
+  string player_endpoint = 3;
+  string user_endpoint = 4;
+}
+
+message StopMeshDirective {
+  string session_id = 1;
+  string reason = 2;
+}
+
+// User <-> Cloud RPC Messages
+message ListRobotsRequest {}
+
+message RobotInfo {
+  string robot_id = 1;
+  string status = 2;
+  int64 last_heartbeat_ns = 3;
+}
+
+message ListRobotsResponse {
+  repeated RobotInfo robots = 1;
+}
+
+message ConnectToRobotRequest {
+  string robot_id = 1;
+  string user_id = 2;
+  string user_mesh_endpoint = 3;
+}
+
+message ConnectToRobotResponse {
+  string session_id = 1;
+  string session_token = 2;
+  string player_endpoint = 3;
+  string robot_endpoint = 4;
+}
+
+message DisconnectRequest {
+  string session_id = 1;
+  string robot_id = 2;
+}
+
+message DisconnectResponse {
+  bool success = 1;
+}
