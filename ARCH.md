@@ -17,9 +17,9 @@ Real-time, 3-node peer-to-peer data channel connecting a **Robot** (edge simulat
 ```
 
 ## Control Plane vs. Data Plane
-- Control Plane: gRPC + Protobuf. Every call has a deadline.
-- Data Plane: Triangle P2P Pub/Sub mesh (Zenoh mode=peer) with protobuf. 
-- Multicast scouting and gossip are disabled: nodes reach to only the endpoints the cloud assign, so connections are direct .
+- Control Plane: Cloud Service in Go (grpc-go) + Protobuf. Every call has a deadline.
+- Data Plane: Player, Robot and User in Python (grpcio + eclipse-zenoh). For 3 data channel P2P Pub/Sub mesh (Zenoh mode=peer) with protobuf.
+- Multicast scouting and gossip are disabled: nodes reach to only the endpoints the cloud assign, so connections are direct.
 - Transport Abstraction: pub/sub is implemented in internal PubSub/Transport interface.
 
 ## Robot Registration flow
