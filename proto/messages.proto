@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package robotchannel.v1;
+
+// Data plane payloads (Zenoh). Timestamps are UTC nanoseconds.
+
+message SensorData {      // robot/{id}/sensor
+  double state = 1;
+  int64 ts_ns = 2;
+}
+
+message Command {         // robot/{id}/command
+  string command = 1;     // "forward" | "backward" | "left" | "right" | "stop"
+  double speed = 2;
+  string session_token = 3;
+  int64 ts_ns = 4;
+}
+
+message ProcessedData {   // robot/{id}/processed
+  double state = 1;
+  string status = 2;      // "normal" | "warning"
+  int64 ts_ns = 3;        // ts_ns of the source SensorData, for end-to-end latency
+}
+
+message StatusEvent {     // robot/{id}/status
+  string source = 1;      // "robot" | "player" | "user"
+  string type = 2;
+  string detail = 3;
+  int64 ts_ns = 4;
+}

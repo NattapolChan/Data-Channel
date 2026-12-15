@@ -68,3 +68,8 @@ cython_debug/
 # PyPI configuration file
 .pypirc
 
+
+# Generated protobuf stubs (make proto)
+*_pb2.py
+*_pb2.pyi
+*_pb2_grpc.py

@@ -64,6 +64,8 @@ Acquiring new registry has to be atomic, KEY = UUID.
 
 ## Future (If have time)
 - Scaling: scales horizontally via Kubernetes Deployment + LoadBalancer backed by etcd. PlayerManager -> K8sPlayerManager that spawns ephemeral Player Pods/microVMs per session (make sure no changes to core orchestration logic).
+- Remote Players: if player runs in k8s pods, have to change python -> subprocess from stdout and process to gRPC callback to the cloud (`ReportPlayerReady(session_id, player_ep)`) and liveness via heartbeat.
+- Player resource isolation: PlayerManager runs each Player in its own cgroup (v2: `memory.max`, `cpu.max`, `pids.max`.
 - Multiple Users per Robot: one operator holding the token plus read-only viewers.
 - Caching of robot states: Cache latest status and sensor payloads so newly connected Users see immediate state without waiting for the next subsequent data.
 - Large Payloads / Video: Decouple onto WebRTC/RTP and allow packet drop.
