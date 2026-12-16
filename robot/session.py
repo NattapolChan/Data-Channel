@@ -66,4 +66,4 @@ class RobotSession:
 
     def _publish_status(self, event_type: str, detail: str) -> None:
         event = StatusEvent(source="robot", type=event_type, detail=detail, ts_ns=time.time_ns())
-        self._ps.publish(topics.status(self._robot_id), event.SerializeToString(), Delivery.RELIABLE)
+        self._ps.publish(topics.status(self._robot_id), event.SerializeToString(), Delivery.RELAX)

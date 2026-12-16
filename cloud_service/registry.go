@@ -70,13 +70,17 @@ func NewRegistry(ttl time.Duration, now func() time.Time) *Registry {
 	return &Registry{robots: map[string]*robot{}, ttl: ttl, now: now}
 }
 
-// Register adds a robot change owner of dead/stale to a new instance.
+// Register adds a robot, resumes the same instance within its lease, or hands a dead/stale robot to a new instance.
 func (r *Registry) Register(robotID, instanceID string) (dropped string, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if old, ok := r.robots[robotID]; ok {
-		if old.instanceID != instanceID && r.alive(old) {
-			return "", ErrDuplicateRobot
+		if r.alive(old) {
+			if old.instanceID != instanceID {
+				return "", ErrDuplicateRobot
+			}
+			old.lastHeartbeat = r.now() // reconnect after a blip keeps the session
+			return "", nil
 		}
 		dropped = old.session.ID
 	}

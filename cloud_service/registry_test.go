@@ -81,6 +81,19 @@ func TestTakeoverAfterStreamCloseDropsSession(t *testing.T) {
 	}
 }
 
+func TestReconnectWithinLeaseKeepsSession(t *testing.T) {
+	r, _ := newTestRegistry()
+	_, _ = r.Register("r1", "a")
+	s, _ := r.BeginConnect("r1")
+	mustNil(t, r.CompleteConnect("r1", s.ID))
+
+	dropped, err := r.Register("r1", "a")
+	mustNil(t, err)
+	if dropped != "" || robotStatus(t, r, "r1") != StatusInSession {
+		t.Fatalf("dropped %q, status %v", dropped, robotStatus(t, r, "r1"))
+	}
+}
+
 func TestOldInstanceCannotAffectSuccessor(t *testing.T) {
 	r, clock := newTestRegistry()
 	_, _ = r.Register("r1", "a")

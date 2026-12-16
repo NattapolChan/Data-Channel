@@ -69,7 +69,10 @@ cython_debug/
 .pypirc
 
 
-# Generated protobuf stubs (make proto)
+# (from proto)
 *_pb2.py
 *_pb2.pyi
 *_pb2_grpc.py
+
+# (from proto-go)
+gen/

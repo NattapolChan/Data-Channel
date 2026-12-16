@@ -53,7 +53,7 @@ class Player:
             self.user_seen = True
             log.info("user joined, peers=%s", self._ps.peers())
             ready = StatusEvent(source="player", type="ready", ts_ns=time.time_ns())
-            self._ps.publish(topics.status(self._robot_id), ready.SerializeToString(), Delivery.RELIABLE)
+            self._ps.publish(topics.status(self._robot_id), ready.SerializeToString(), Delivery.RELAX)
         elif self.user_seen:
             self.stop("user left")
 

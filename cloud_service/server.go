@@ -3,6 +3,7 @@ package cloudservice
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
 	"sync"
 	"time"
@@ -72,7 +73,7 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 		_ = stream.Send(registerAck(false, err.Error(), 0))
 		return status.Error(codes.AlreadyExists, err.Error())
 	}
-	s.stopPlayer(dropped)
+	s.players.Stop(dropped)
 	log.Printf("robot %s registered (instance %s)", robotID, reg.InstanceId)
 
 	rs := &robotStream{instanceID: reg.InstanceId, stream: stream}
@@ -85,7 +86,6 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 			delete(s.streams, robotID)
 		}
 		s.mu.Unlock()
-		s.stopPlayer(s.registry.MarkOffline(robotID, rs.instanceID))
 		log.Printf("robot %s stream closed", robotID)
 	}()
 
@@ -94,6 +94,10 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 	}
 	for {
 		ev, err := stream.Recv()
+		if errors.Is(err, io.EOF) { // clean shutdown
+			s.players.Stop(s.registry.MarkOffline(robotID, rs.instanceID))
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -203,7 +207,7 @@ func (s *Server) HandlePlayerExit(robotID, sessionID string, _ error) {
 // HandleExpired = callback for robots that fails liveliness sweep check
 func (s *Server) HandleExpired(e Expired) {
 	log.Printf("robot %s missed heartbeats, marked offline", e.RobotID)
-	s.stopPlayer(e.SessionID)
+	s.players.Stop(e.SessionID)
 }
 
 func (s *Server) endSession(robotID, sessionID, reason string) {
@@ -218,12 +222,6 @@ func (s *Server) endSession(robotID, sessionID, reason string) {
 	if rs != nil {
 		stop := &controlv1.StopMeshDirective{SessionId: sessionID, Reason: reason}
 		_ = rs.send(&controlv1.CloudDirective{Directive: &controlv1.CloudDirective_StopMesh{StopMesh: stop}})
-	}
-}
-
-func (s *Server) stopPlayer(sessionID string) {
-	if sessionID != "" {
-		s.players.Stop(sessionID)
 	}
 }
 

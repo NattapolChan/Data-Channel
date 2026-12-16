@@ -1,5 +1,12 @@
 # Real-Time Robot Data Channel - Design
 
+## Design Rules:
+1. No lock during a network call
+- except in grpc send from go routine (gRPC) is not safe. -> use timeout to release when crash
+2. Timeouts on every outbound call
+3. Use TTL leases for distributed locks
+
+
 ## 1. Overview
 Real-time, 3-node peer-to-peer data channel connecting a **Robot** (edge simulated), a **Player** (dynamically spawned cloud worker), and a **User** (remote operator CLI/dashboard). A **Cloud Service** acts as the Control Plane to register robots, track health, and orchestrate the connection.
 
@@ -28,7 +35,7 @@ Acquiring new registry has to be atomic, KEY = UUID.
              Register (new/fresh instance_id)
   [OFFLINE] ──────────────────────────────────> [ONLINE]
       ^                                           │   ^
-      │ stream closed /                           │   │ MeshReady timeout /
+      │ clean close /                             │   │ MeshReady timeout /
       │ heartbeat timeout                         │   │ spawn fail
       │                                ConnectTo  │   │
       │                                  Robot    v   │
@@ -39,7 +46,10 @@ Acquiring new registry has to be atomic, KEY = UUID.
        ────────────────────────────────────── [IN_SESSION]
                Disconnect / User liveliness drop ──> [ONLINE] (stop Player)
 ```
-- For restart: when a Robot's `RobotStream` context terminates, it goes OFFLINE immediately. `RegisterRobotRequest` carries an `instance_id` (using UUID): rejected as duplicate if the existing stream is alive, takes over if it is dead/stale.
+- Online status lives only in the Cloud registry (the source of truth for `ListRobots`).
+- `robot/{id}/status` is a data-plane topic that exists per 3-way session.
+- Liveness is a heartbeat lease (TTL = 3 x interval). Robot reconnects with the same `instance_id` keeps its session within TTL. Clean close marks it OFFLINE immediately without TTL.
+- `RegisterRobotRequest` carries an `instance_id` (UUID): a different instance is rejected while there is a lease, and takes over once it expires.
 - We need 3 CONNECTING state to avoid atomic lock blocking during waiting for ACK .
 
 ## Connection Sequence
@@ -54,8 +64,8 @@ Acquiring new registry has to be atomic, KEY = UUID.
 - All components run in Docker containers via docker-compose.yaml on a shared bridge network. Players are spawned by PlayerManager as isolated subprocesses on dynamic ports.
 
 ## Failure Handling
-- Cloud side heartbeat check: If the stream closes or timeout according to `interval * n` set by cloud in `RegisterRobotAck`, cloud marks the robot `OFFLINE`, destroys the player subprocess, and sends a disconnect event on `robot/{id}/status`.
-- Robot Watchdog: If the Robot loses its control plane heartbeat check with the cloud for > `interval_wd` seconds, it executes `robot.stop()` and destroys its local comms.
+- Cloud side heartbeat check: when the lease (`interval * 3`, interval sent in `RegisterRobotAck`) expires, the cloud marks the robot `OFFLINE` and destroys the player. User sees the player liveliness token drop, which is its signal that the session is over.
+- Robot Watchdog: the robot reconnects with the same `instance_id`. If it has not reached the cloud for the same TTL, it executes `robot.stop()` and destroys its local comms. Both sides use one TTL, so they agree on when the session is offline.
 - User declares a Zenoh liveliness token. If it drops, the Robot executes robot.stop() and the Player exits; PlayerManager sees the exit and moves the Robot `IN_SESSION` -> `ONLINE`.
 - Publishers should not be blocked on slow subscribers. `sensor`/`processed` use Zenoh `CongestionControl.DROP`; `command` uses `BLOCK` + reliable. Subscriber callbacks never block (they run on Zenoh threads).
 
@@ -82,4 +92,4 @@ All payloads are using protobuf and decoded to JSON during display.
 | `robot/{id}/sensor` | Robot | Player, User | Raw sensor telemetry (1 Hz): `{"state": 25.5, "ts_ns": ...}` |
 | `robot/{id}/command` | User | Robot | Control commands: `{"command": "forward" \| "stop", "session_token": "..."}` |
 | `robot/{id}/processed` | Player | User | Analyzed data: `{"state": 25.5, "status": "normal", "ts_ns": ...}` |
-| `robot/{id}/status` | Any | All | Lifecycle, acks, disconnect events, and User -> Player data: `{"source": "robot" \| "player" \| "user", "type": "...", "ts_ns": ...}`. A node never receives its own messages (Zenoh `Locality.REMOTE`). |
+| `robot/{id}/status` | Any | All | Lifecycle, acks, and User -> Player data: `{"source": "robot" \| "player" \| "user", "type": "...", "ts_ns": ...}`. A node never receives its own messages (Zenoh `Locality.REMOTE`). |

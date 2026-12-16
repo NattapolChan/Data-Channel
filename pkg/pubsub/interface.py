@@ -15,7 +15,7 @@ Handler = Callable[[Message], None]
 
 class Delivery(Enum):
     RELAX = "relax"        # telemetry: drop under congestion
-    RELIABLE = "reliable"  # commands/status: block until queued, never drop
+    RELIABLE = "reliable"  # user commands/data: block until queued, never drop. Not from a callback
 
 
 class PubSub(ABC):

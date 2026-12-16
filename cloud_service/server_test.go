@@ -264,14 +264,31 @@ func TestPlayerExitEndsSession(t *testing.T) {
 	}
 }
 
-func TestRobotStreamCloseStopsPlayer(t *testing.T) {
+func TestRobotCleanCloseStopsPlayer(t *testing.T) {
+	h := newHarness(t)
+	robot, _ := h.connectRobot(t, "r1", "a", true)
+	resp, err := h.connect("r1")
+	mustNil(t, err)
+
+	mustNil(t, robot.stream.CloseSend())
+	waitFor(t, func() bool {
+		return h.players.wasStopped(resp.SessionId) && h.status(t, "r1") == controlv1.RobotStatus_ROBOT_STATUS_OFFLINE
+	})
+}
+
+func TestRobotBlipKeepsSession(t *testing.T) {
 	h := newHarness(t)
 	robot, _ := h.connectRobot(t, "r1", "a", true)
 	resp, err := h.connect("r1")
 	mustNil(t, err)
 
 	robot.cancel()
-	waitFor(t, func() bool {
-		return h.players.wasStopped(resp.SessionId) && h.status(t, "r1") == controlv1.RobotStatus_ROBOT_STATUS_OFFLINE
-	})
+	<-robot.done
+	_, err = h.connect("r1")
+	wantCode(t, err, codes.FailedPrecondition)
+
+	_, ack := h.connectRobot(t, "r1", "a", true)
+	if !ack.Accepted || h.players.wasStopped(resp.SessionId) || h.status(t, "r1") != controlv1.RobotStatus_ROBOT_STATUS_IN_SESSION {
+		t.Fatal("blip within the lease ended the session")
+	}
 }

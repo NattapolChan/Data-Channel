@@ -10,9 +10,8 @@ const (
 
 	PlayerReadyTimeout = 5 * time.Second
 	PlayerStopTimeout  = 3 * time.Second
-	MeshReadyTimeout   = 5 * time.Second
+	MeshReadyTimeout   = 7 * time.Second // > robot MESH_CONNECT_TIMEOUT_S
 
-	// gRPC keepalive detects half-open robot streams whose TCP connection silently died.
 	KeepaliveTime    = 5 * time.Second
 	KeepaliveTimeout = 2 * time.Second
 	ShutdownTimeout  = 5 * time.Second
