@@ -3,15 +3,17 @@ package cloudservice
 import "time"
 
 const (
-	// NOTE: should this be defined per robots instead
-	// sender should be the one deciding
-	// but server has to be controlling this?
+	// The server owns liveness policy and sends HeartbeatInterval to robots in RegisterRobotAck.
 	HeartbeatInterval = 1 * time.Second
 	HeartbeatTTL      = 3 * HeartbeatInterval
-
-	// sweep check for liveliness
-	SweepInterval = HeartbeatInterval / 2
+	SweepInterval     = HeartbeatInterval / 2
 
 	PlayerReadyTimeout = 5 * time.Second
 	PlayerStopTimeout  = 3 * time.Second
+	MeshReadyTimeout   = 5 * time.Second
+
+	// gRPC keepalive detects half-open robot streams whose TCP connection silently died.
+	KeepaliveTime    = 5 * time.Second
+	KeepaliveTimeout = 2 * time.Second
+	ShutdownTimeout  = 5 * time.Second
 )

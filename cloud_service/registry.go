@@ -5,6 +5,7 @@ package cloudservice
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"sort"
@@ -30,6 +31,7 @@ var (
 	ErrRobotNotFound   = errors.New("robot not found or offline")
 	ErrRobotBusy       = errors.New("robot is busy with another session")
 	ErrSessionMismatch = errors.New("no such session for this robot")
+	ErrInvalidToken    = errors.New("invalid session token")
 )
 
 type Session struct {
@@ -144,6 +146,19 @@ func (r *Registry) EndSession(robotID, sessionID string) error {
 	}
 	rb.status = StatusOnline
 	rb.session = Session{}
+	return nil
+}
+
+func (r *Registry) CheckToken(robotID, sessionID, token string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rb, err := r.session(robotID, sessionID)
+	if err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare([]byte(rb.session.Token), []byte(token)) != 1 {
+		return ErrInvalidToken
+	}
 	return nil
 }
 

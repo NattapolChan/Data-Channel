@@ -1,0 +1,276 @@
+package cloudservice
+
+import (
+	"context"
+	"errors"
+	"log"
+	"sync"
+	"time"
+
+	controlv1 "github.com/NattapolChan/GeneralRobotics-TakeHome/gen/go/control/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// One player per session: PlayerManager
+type Players interface {
+	Spawn(ctx context.Context, robotID, sessionID string) (endpoint string, err error)
+	Stop(sessionID string)
+}
+
+type ServerConfig struct {
+	HeartbeatInterval time.Duration
+	MeshReadyTimeout  time.Duration
+}
+
+type Server struct {
+	controlv1.UnimplementedControlServiceServer
+	registry *Registry
+	players  Players
+	cfg      ServerConfig
+
+	mu      sync.Mutex
+	streams map[string]*robotStream                 // robotID IN_SESSION
+	pending map[string]chan *controlv1.MeshReadyAck // robotID CONNECTING
+}
+
+type robotStream struct {
+	instanceID string
+	mu         sync.Mutex
+	stream     controlv1.ControlService_RobotStreamServer
+}
+
+func (rs *robotStream) send(d *controlv1.CloudDirective) error {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rs.stream.Send(d)
+}
+
+func NewServer(registry *Registry, players Players, cfg ServerConfig) *Server {
+	return &Server{
+		registry: registry,
+		players:  players,
+		cfg:      cfg,
+		streams:  map[string]*robotStream{},
+		pending:  map[string]chan *controlv1.MeshReadyAck{},
+	}
+}
+
+func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) error {
+	first, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	reg := first.GetRegister()
+	if reg == nil || reg.RobotId == "" || reg.InstanceId == "" {
+		return status.Error(codes.InvalidArgument, "first message must be register with robot_id and instance_id")
+	}
+	robotID := reg.RobotId
+
+	dropped, err := s.registry.Register(robotID, reg.InstanceId)
+	if err != nil {
+		_ = stream.Send(registerAck(false, err.Error(), 0))
+		return status.Error(codes.AlreadyExists, err.Error())
+	}
+	s.stopPlayer(dropped)
+	log.Printf("robot %s registered (instance %s)", robotID, reg.InstanceId)
+
+	rs := &robotStream{instanceID: reg.InstanceId, stream: stream}
+	s.mu.Lock()
+	s.streams[robotID] = rs
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if s.streams[robotID] == rs {
+			delete(s.streams, robotID)
+		}
+		s.mu.Unlock()
+		s.stopPlayer(s.registry.MarkOffline(robotID, rs.instanceID))
+		log.Printf("robot %s stream closed", robotID)
+	}()
+
+	if err := rs.send(registerAck(true, "", s.cfg.HeartbeatInterval)); err != nil {
+		return err
+	}
+	for {
+		ev, err := stream.Recv()
+		if err != nil {
+			return err
+		}
+		switch e := ev.Event.(type) {
+		case *controlv1.RobotEvent_Heartbeat:
+			if err := s.registry.Heartbeat(robotID, rs.instanceID); err != nil {
+				return status.Error(codes.NotFound, err.Error()) // robot must register again
+			}
+		case *controlv1.RobotEvent_MeshReady:
+			s.deliverMeshReady(e.MeshReady)
+		default:
+			return status.Error(codes.InvalidArgument, "unexpected event")
+		}
+	}
+}
+
+func (s *Server) ListRobots(context.Context, *controlv1.ListRobotsRequest) (*controlv1.ListRobotsResponse, error) {
+	resp := &controlv1.ListRobotsResponse{}
+	for _, info := range s.registry.List() {
+		resp.Robots = append(resp.Robots, &controlv1.RobotInfo{
+			RobotId:         info.ID,
+			Status:          toProtoStatus(info.Status),
+			LastHeartbeatNs: info.LastHeartbeat.UnixNano(),
+		})
+	}
+	return resp, nil
+}
+
+func (s *Server) ConnectToRobot(ctx context.Context, req *controlv1.ConnectToRobotRequest) (*controlv1.ConnectToRobotResponse, error) {
+	robotID := req.RobotId
+	sess, err := s.registry.BeginConnect(robotID)
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	connected := false
+	defer func() {
+		if !connected {
+			s.endSession(robotID, sess.ID, "connect failed")
+		}
+	}()
+
+	ack := make(chan *controlv1.MeshReadyAck, 1)
+	s.mu.Lock()
+	s.pending[sess.ID] = ack // before StartMesh, so an early ack is not lost
+	rs := s.streams[robotID]
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending, sess.ID)
+		s.mu.Unlock()
+	}()
+	if rs == nil {
+		return nil, status.Error(codes.Unavailable, "robot has no control stream")
+	}
+
+	playerEP, err := s.players.Spawn(ctx, robotID, sess.ID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "spawn player: %v", err)
+	}
+
+	start := &controlv1.StartMeshDirective{
+		SessionId: sess.ID, SessionToken: sess.Token, PlayerEndpoint: playerEP}
+	if err := rs.send(&controlv1.CloudDirective{Directive: &controlv1.CloudDirective_StartMesh{StartMesh: start}}); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "send start mesh: %v", err)
+	}
+
+	timer := time.NewTimer(s.cfg.MeshReadyTimeout)
+	defer timer.Stop()
+	var ready *controlv1.MeshReadyAck
+	select {
+	case ready = <-ack:
+	case <-timer.C:
+		return nil, status.Error(codes.DeadlineExceeded, "robot did not join the mesh in time")
+	case <-ctx.Done():
+		return nil, status.FromContextError(ctx.Err()).Err()
+	}
+	if !ready.Success {
+		return nil, status.Errorf(codes.Internal, "robot failed to join the mesh: %s", ready.ErrorMessage)
+	}
+	if err := s.registry.CompleteConnect(robotID, sess.ID); err != nil {
+		return nil, status.Error(codes.Aborted, "session ended while connecting")
+	}
+
+	connected = true
+	log.Printf("session %s started for robot %s", sess.ID, robotID)
+	return &controlv1.ConnectToRobotResponse{
+		SessionId:      sess.ID,
+		SessionToken:   sess.Token,
+		PlayerEndpoint: playerEP,
+		RobotEndpoint:  ready.RobotEndpoint,
+	}, nil
+}
+
+func (s *Server) DisconnectFromRobot(_ context.Context, req *controlv1.DisconnectRequest) (*controlv1.DisconnectResponse, error) {
+	if err := s.registry.CheckToken(req.RobotId, req.SessionId, req.SessionToken); err != nil {
+		return nil, toStatus(err)
+	}
+	s.endSession(req.RobotId, req.SessionId, "user disconnected")
+	return &controlv1.DisconnectResponse{Success: true}, nil
+}
+
+// HandlePlayerExit = PlayerManager on-exit
+func (s *Server) HandlePlayerExit(robotID, sessionID string, _ error) {
+	s.endSession(robotID, sessionID, "player exited")
+}
+
+// HandleExpired = callback for robots that fails liveliness sweep check
+func (s *Server) HandleExpired(e Expired) {
+	log.Printf("robot %s missed heartbeats, marked offline", e.RobotID)
+	s.stopPlayer(e.SessionID)
+}
+
+func (s *Server) endSession(robotID, sessionID, reason string) {
+	if s.registry.EndSession(robotID, sessionID) != nil {
+		return
+	}
+	log.Printf("session %s for robot %s ended: %s", sessionID, robotID, reason)
+	s.players.Stop(sessionID)
+	s.mu.Lock()
+	rs := s.streams[robotID]
+	s.mu.Unlock()
+	if rs != nil {
+		stop := &controlv1.StopMeshDirective{SessionId: sessionID, Reason: reason}
+		_ = rs.send(&controlv1.CloudDirective{Directive: &controlv1.CloudDirective_StopMesh{StopMesh: stop}})
+	}
+}
+
+func (s *Server) stopPlayer(sessionID string) {
+	if sessionID != "" {
+		s.players.Stop(sessionID)
+	}
+}
+
+func (s *Server) deliverMeshReady(ack *controlv1.MeshReadyAck) {
+	s.mu.Lock()
+	ch := s.pending[ack.SessionId]
+	s.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- ack:
+		default:
+		}
+	}
+}
+
+func registerAck(accepted bool, msg string, interval time.Duration) *controlv1.CloudDirective {
+	return &controlv1.CloudDirective{Directive: &controlv1.CloudDirective_RegisterAck{RegisterAck: &controlv1.RegisterRobotAck{
+		Accepted:            accepted,
+		ErrorMessage:        msg,
+		HeartbeatIntervalMs: interval.Milliseconds(),
+	}}}
+}
+
+func toProtoStatus(st Status) controlv1.RobotStatus {
+	switch st {
+	case StatusOnline:
+		return controlv1.RobotStatus_ROBOT_STATUS_ONLINE
+	case StatusConnecting:
+		return controlv1.RobotStatus_ROBOT_STATUS_CONNECTING
+	case StatusInSession:
+		return controlv1.RobotStatus_ROBOT_STATUS_IN_SESSION
+	default:
+		return controlv1.RobotStatus_ROBOT_STATUS_OFFLINE
+	}
+}
+
+func toStatus(err error) error {
+	switch {
+	case errors.Is(err, ErrRobotNotFound):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, ErrRobotBusy):
+		return status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, ErrSessionMismatch):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, ErrInvalidToken):
+		return status.Error(codes.PermissionDenied, err.Error())
+	default:
+		return status.Error(codes.Internal, err.Error())
+	}
+}
