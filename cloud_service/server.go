@@ -33,7 +33,7 @@ type Server struct {
 
 	mu      sync.Mutex
 	streams map[string]*robotStream                 // robotID IN_SESSION
-	pending map[string]chan *controlv1.MeshReadyAck // robotID CONNECTING
+	pending map[string]chan *controlv1.MeshReadyAck // sessionID CONNECTING
 }
 
 type robotStream struct {
@@ -261,12 +261,10 @@ func toProtoStatus(st Status) controlv1.RobotStatus {
 
 func toStatus(err error) error {
 	switch {
-	case errors.Is(err, ErrRobotNotFound):
+	case errors.Is(err, ErrRobotNotFound), errors.Is(err, ErrSessionMismatch):
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, ErrRobotBusy):
 		return status.Error(codes.FailedPrecondition, err.Error())
-	case errors.Is(err, ErrSessionMismatch):
-		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, ErrInvalidToken):
 		return status.Error(codes.PermissionDenied, err.Error())
 	default:

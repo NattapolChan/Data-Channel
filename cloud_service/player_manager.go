@@ -15,15 +15,13 @@ import (
 	"time"
 )
 
-type ExitFunc func(robotID, sessionID string, err error)
-
 type PlayerManagerConfig struct {
 	Command       []string
 	Dir           string
 	AdvertiseHost string
 	ReadyTimeout  time.Duration
 	StopTimeout   time.Duration
-	OnExit        ExitFunc
+	OnExit        func(robotID, sessionID string, err error)
 }
 
 type PlayerManager struct {

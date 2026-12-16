@@ -3,7 +3,6 @@ Mock of https://github.com/NVIDIA-AI-IOT/jetbot/blob/master/jetbot/robot.py
 simplified.
 """
 import logging
-import random
 
 log = logging.getLogger(__name__)
 
@@ -12,13 +11,10 @@ class Motor:
         self.value = 0.0
 
 class SimulatedRobot:
-    def __init__(self, base_reading: float = 25.5, noise: float = 0.0,
-                 rng: random.Random | None = None) -> None:
+    def __init__(self, base_reading: float = 25.5) -> None:
         self.left_motor = Motor()
         self.right_motor = Motor()
         self._base_reading = base_reading
-        self._noise = noise
-        self._rng = rng or random.Random()
 
     def set_motors(self, left_speed: float, right_speed: float) -> None:
         def _clamp(speed: float) -> float:
@@ -49,4 +45,4 @@ class SimulatedRobot:
         return self.left_motor.value, self.right_motor.value
 
     def read_sensor(self) -> float:
-        return round(self._base_reading + self._rng.uniform(-self._noise, self._noise), 2)
+        return self._base_reading

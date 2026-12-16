@@ -37,7 +37,7 @@ class Cli:
     def handle(self, line: str) -> bool:
         verb, _, rest = line.strip().partition(" ")
         if self._conn and self._conn.session.ended.is_set():
-            print("session ended by the cloud", flush=True)
+            print("session ended by the cloud")
             self._leave(notify_cloud=False)
         if verb == "quit":
             return False
@@ -49,9 +49,9 @@ class Cli:
             elif verb == "connect" and rest:
                 self._connect(rest)
             elif verb:
-                print(IDLE_HELP, flush=True)
+                print(IDLE_HELP)
         except grpc.RpcError as e:
-            print(f"error: {e.code().name}: {e.details()}", flush=True)
+            print(f"error: {e.code().name}: {e.details()}")
         return True
 
     def close(self) -> None:
@@ -64,27 +64,27 @@ class Cli:
             try:
                 session.send_command(verb, float(rest) if rest else 0.0)
             except ValueError:
-                print(SESSION_HELP, flush=True)
+                print(SESSION_HELP)
         elif verb == "stop":
             session.send_command("stop")
         elif verb == "send" and rest:
             session.send_data(rest)
         elif verb == "peers":
-            print(self._conn.ps.peers(), flush=True)
+            print(self._conn.ps.peers())
         elif verb == "disconnect":
             self._leave(notify_cloud=True)
-            print(IDLE_HELP, flush=True)
+            print(IDLE_HELP)
         elif verb:
-            print(SESSION_HELP, flush=True)
+            print(SESSION_HELP)
 
     def _list(self) -> None:
         resp = self._stub.ListRobots(pb.ListRobotsRequest(), timeout=config.RPC_TIMEOUT_S)
         now = time.time_ns()
         for r in resp.robots:
             status = pb.RobotStatus.Name(r.status).removeprefix("ROBOT_STATUS_")
-            print(f"{r.robot_id}\t{status}\tlast heartbeat {(now - r.last_heartbeat_ns) / 1e9:.1f}s ago", flush=True)
+            print(f"{r.robot_id}\t{status}\tlast heartbeat {(now - r.last_heartbeat_ns) / 1e9:.1f}s ago")
         if not resp.robots:
-            print("no robots registered", flush=True)
+            print("no robots registered")
 
     def _connect(self, robot_id: str) -> None:
         req = pb.ConnectToRobotRequest(robot_id=robot_id, user_id=self._user_id)
@@ -99,11 +99,11 @@ class Cli:
         except Exception as e:
             ps.close()
             self._disconnect(robot_id, resp)
-            print(f"error: {e}", flush=True)
+            print(f"error: {e}")
             return
         self._conn = Connection(robot_id, resp, ps, session)
-        print(f"connected to {robot_id} (session {resp.session_id})", flush=True)
-        print(SESSION_HELP, flush=True)
+        print(f"connected to {robot_id} (session {resp.session_id})")
+        print(SESSION_HELP)
 
     def _leave(self, notify_cloud: bool) -> None:
         conn, self._conn = self._conn, None
@@ -131,10 +131,11 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                         format=f"%(asctime)s user[{args.user_id}] %(message)s")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    sys.stdout.reconfigure(line_buffering=True)  # stdout may be a pipe: flush every line
 
     with grpc.insecure_channel(args.cloud) as channel:
         cli = Cli(ControlServiceStub(channel), args.user_id)
-        print(IDLE_HELP, flush=True)
+        print(IDLE_HELP)
         try:
             for line in sys.stdin:
                 if not cli.handle(line):

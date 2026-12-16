@@ -11,9 +11,8 @@ import pytest
 
 from pkg.codec import control_pb2 as pb
 from pkg.codec.control_pb2_grpc import ControlServiceStub
-from tests.helpers import TIMEOUT_S, stop_process, wait_until
+from tests.helpers import ROOT, TIMEOUT_S, spawn, stop_process, wait_until
 
-ROOT = Path(__file__).resolve().parent.parent
 RID = "e2e-1"
 FASTER_THAN_LEASE_S = 1.0
 
@@ -25,12 +24,6 @@ def cloud_bin(tmp_path_factory):
     out = tmp_path_factory.mktemp("bin") / "cloud"
     subprocess.run(["go", "build", "-o", str(out), "./cloud_service/cmd/cloud"], cwd=ROOT, check=True)
     return out
-
-
-def spawn(log_path: Path, *cmd: str, stdout=subprocess.DEVNULL) -> subprocess.Popen:
-    # logs to a file: an unread pipe would fill up and block the process
-    with open(log_path, "w") as log:
-        return subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=stdout, stderr=log, text=True)
 
 
 def logged(path: Path, text: str) -> bool:
