@@ -28,6 +28,7 @@ class UserSession:
         self._token = session_token
         self._on_receive = on_receive
         self._peers_alive = {role: threading.Event() for role in ("robot", "player")}
+        self.ended = threading.Event()
 
     def start(self) -> None:
         rid = self._robot_id
@@ -53,14 +54,15 @@ class UserSession:
         event = StatusEvent(source="user", type="data", detail=text, ts_ns=time.time_ns())
         self._ps.publish(topics.status(self._robot_id), event.SerializeToString(), Delivery.RELIABLE)
 
-    @staticmethod
-    def _liveliness_handler(role: str, alive_event: threading.Event) -> Callable[[bool], None]:
+    def _liveliness_handler(self, role: str, alive_event: threading.Event) -> Callable[[bool], None]:
         def on_change(alive: bool) -> None:
             if alive:
                 alive_event.set()
             else:
                 alive_event.clear()
                 log.warning("%s left", role)
+                if role == "player":
+                    self.ended.set()
         return on_change
 
     def _decoder(self, msg_type: type[Proto]) -> Callable[[Message], None]:

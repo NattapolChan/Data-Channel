@@ -14,5 +14,6 @@ const (
 
 	KeepaliveTime    = 5 * time.Second
 	KeepaliveTimeout = 2 * time.Second
+	KeepaliveMinTime = 500 * time.Millisecond // <= robot GRPC_KEEPALIVE_TIME_MS
 	ShutdownTimeout  = 5 * time.Second
 )

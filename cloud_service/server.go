@@ -21,6 +21,7 @@ type Players interface {
 
 type ServerConfig struct {
 	HeartbeatInterval time.Duration
+	HeartbeatTTL      time.Duration
 	MeshReadyTimeout  time.Duration
 }
 
@@ -70,7 +71,7 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 
 	dropped, err := s.registry.Register(robotID, reg.InstanceId)
 	if err != nil {
-		_ = stream.Send(registerAck(false, err.Error(), 0))
+		_ = stream.Send(&controlv1.CloudDirective{Directive: &controlv1.CloudDirective_RegisterAck{RegisterAck: &controlv1.RegisterRobotAck{ErrorMessage: err.Error()}}})
 		return status.Error(codes.AlreadyExists, err.Error())
 	}
 	s.players.Stop(dropped)
@@ -89,7 +90,7 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 		log.Printf("robot %s stream closed", robotID)
 	}()
 
-	if err := rs.send(registerAck(true, "", s.cfg.HeartbeatInterval)); err != nil {
+	if err := rs.send(s.registerAck()); err != nil {
 		return err
 	}
 	for {
@@ -237,11 +238,11 @@ func (s *Server) deliverMeshReady(ack *controlv1.MeshReadyAck) {
 	}
 }
 
-func registerAck(accepted bool, msg string, interval time.Duration) *controlv1.CloudDirective {
+func (s *Server) registerAck() *controlv1.CloudDirective {
 	return &controlv1.CloudDirective{Directive: &controlv1.CloudDirective_RegisterAck{RegisterAck: &controlv1.RegisterRobotAck{
-		Accepted:            accepted,
-		ErrorMessage:        msg,
-		HeartbeatIntervalMs: interval.Milliseconds(),
+		Accepted:            true,
+		HeartbeatIntervalMs: s.cfg.HeartbeatInterval.Milliseconds(),
+		HeartbeatTtlMs:      s.cfg.HeartbeatTTL.Milliseconds(),
 	}}}
 }
 

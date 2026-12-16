@@ -37,6 +37,7 @@ func main() {
 	})
 	srv = cs.NewServer(registry, players, cs.ServerConfig{
 		HeartbeatInterval: cs.HeartbeatInterval,
+		HeartbeatTTL:      cs.HeartbeatTTL,
 		MeshReadyTimeout:  cs.MeshReadyTimeout,
 	})
 
@@ -44,10 +45,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("listen: %v", err)
 	}
-	gs := grpc.NewServer(grpc.KeepaliveParams(keepalive.ServerParameters{
-		Time:    cs.KeepaliveTime,
-		Timeout: cs.KeepaliveTimeout,
-	}))
+	gs := grpc.NewServer(
+		grpc.KeepaliveParams(keepalive.ServerParameters{Time: cs.KeepaliveTime, Timeout: cs.KeepaliveTimeout}),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: cs.KeepaliveMinTime, PermitWithoutStream: true}),
+	)
 	controlv1.RegisterControlServiceServer(gs, srv)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

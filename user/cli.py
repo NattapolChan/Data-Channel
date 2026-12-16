@@ -2,70 +2,147 @@ import argparse
 import logging
 import signal
 import sys
+import time
+from dataclasses import dataclass
+
+import grpc
 
 from pkg import config
 from pkg.codec import MOVES
+from pkg.codec import control_pb2 as pb
+from pkg.codec.control_pb2_grpc import ControlServiceStub
 from pkg.pubsub.zenoh_impl import ZenohPubSub
 from user.session import UserSession
 
 log = logging.getLogger("user")
 
-HELP = "commands: forward|backward|left|right [speed], stop, send <text>, peers, quit"
-
-def parse_args(argv: list[str]) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="User operator CLI")
-    p.add_argument("--robot-id", required=True)
-    p.add_argument("--player-ep", required=True)
-    p.add_argument("--robot-ep", required=True)
-    p.add_argument("--session-token", required=True)
-    return p.parse_args(argv)
+IDLE_HELP = "commands: list, connect <robot_id>, quit"
+SESSION_HELP = "commands: forward|backward|left|right [speed], stop, send <text>, peers, list, disconnect, quit"
 
 
-def run_repl(session: UserSession, ps: ZenohPubSub) -> None:
-    print(HELP, flush=True)
-    for line in sys.stdin:
+@dataclass
+class Connection:
+    robot_id: str
+    resp: pb.ConnectToRobotResponse
+    ps: ZenohPubSub
+    session: UserSession
+
+
+class Cli:
+    def __init__(self, stub: ControlServiceStub, user_id: str) -> None:
+        self._stub = stub
+        self._user_id = user_id
+        self._conn: Connection | None = None
+
+    def handle(self, line: str) -> bool:
         verb, _, rest = line.strip().partition(" ")
+        if self._conn and self._conn.session.ended.is_set():
+            print("session ended by the cloud", flush=True)
+            self._leave(notify_cloud=False)
+        if verb == "quit":
+            return False
+        try:
+            if verb == "list":
+                self._list()
+            elif self._conn:
+                self._session_command(verb, rest)
+            elif verb == "connect" and rest:
+                self._connect(rest)
+            elif verb:
+                print(IDLE_HELP, flush=True)
+        except grpc.RpcError as e:
+            print(f"error: {e.code().name}: {e.details()}", flush=True)
+        return True
+
+    def close(self) -> None:
+        if self._conn:
+            self._leave(notify_cloud=True)
+
+    def _session_command(self, verb: str, rest: str) -> None:
+        session = self._conn.session
         if verb in MOVES:
             try:
                 session.send_command(verb, float(rest) if rest else 0.0)
             except ValueError:
-                print(HELP, flush=True)
+                print(SESSION_HELP, flush=True)
         elif verb == "stop":
             session.send_command("stop")
         elif verb == "send" and rest:
             session.send_data(rest)
         elif verb == "peers":
-            print(ps.peers(), flush=True)
-        elif verb == "quit":
-            return
+            print(self._conn.ps.peers(), flush=True)
+        elif verb == "disconnect":
+            self._leave(notify_cloud=True)
+            print(IDLE_HELP, flush=True)
         elif verb:
-            print(HELP, flush=True)
+            print(SESSION_HELP, flush=True)
+
+    def _list(self) -> None:
+        resp = self._stub.ListRobots(pb.ListRobotsRequest(), timeout=config.RPC_TIMEOUT_S)
+        now = time.time_ns()
+        for r in resp.robots:
+            status = pb.RobotStatus.Name(r.status).removeprefix("ROBOT_STATUS_")
+            print(f"{r.robot_id}\t{status}\tlast heartbeat {(now - r.last_heartbeat_ns) / 1e9:.1f}s ago", flush=True)
+        if not resp.robots:
+            print("no robots registered", flush=True)
+
+    def _connect(self, robot_id: str) -> None:
+        req = pb.ConnectToRobotRequest(robot_id=robot_id, user_id=self._user_id)
+        resp = self._stub.ConnectToRobot(req, timeout=config.CONNECT_TIMEOUT_S)
+        ps = ZenohPubSub()
+        try:
+            ps.start("tcp/127.0.0.1:0", [resp.player_endpoint, resp.robot_endpoint])
+            session = UserSession(ps, robot_id, resp.session_token)
+            session.start()
+            if not session.wait_ready(config.MESH_CONNECT_TIMEOUT_S):
+                raise ConnectionError("robot or player not reachable")
+        except Exception as e:
+            ps.close()
+            self._disconnect(robot_id, resp)
+            print(f"error: {e}", flush=True)
+            return
+        self._conn = Connection(robot_id, resp, ps, session)
+        print(f"connected to {robot_id} (session {resp.session_id})", flush=True)
+        print(SESSION_HELP, flush=True)
+
+    def _leave(self, notify_cloud: bool) -> None:
+        conn, self._conn = self._conn, None
+        conn.ps.close()
+        if notify_cloud:
+            self._disconnect(conn.robot_id, conn.resp)
+
+    def _disconnect(self, robot_id: str, resp: pb.ConnectToRobotResponse) -> None:
+        req = pb.DisconnectRequest(robot_id=robot_id, session_id=resp.session_id, session_token=resp.session_token)
+        try:
+            self._stub.DisconnectFromRobot(req, timeout=config.RPC_TIMEOUT_S)
+        except grpc.RpcError as e:
+            log.warning("disconnect: %s", e.code().name)  # the session may have ended already
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="User operator CLI")
+    p.add_argument("--cloud", default=config.CLOUD_ADDR)
+    p.add_argument("--user-id", default="user")
+    return p.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
-                        format=f"%(asctime)s user[{args.robot_id}] %(message)s")
+                        format=f"%(asctime)s user[{args.user_id}] %(message)s")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
-    ps = ZenohPubSub()
-    try:
-        ps.start("tcp/127.0.0.1:0", [args.player_ep, args.robot_ep])
-    except Exception:
-        log.exception("failed to start pub/sub node")
-        return 1
-
-    try:
-        session = UserSession(ps, args.robot_id, args.session_token)
-        session.start()
-        if not session.wait_ready(config.MESH_CONNECT_TIMEOUT_S):
-            log.error("robot or player not reachable")
-            return 1
-        run_repl(session, ps)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        ps.close()
+    with grpc.insecure_channel(args.cloud) as channel:
+        cli = Cli(ControlServiceStub(channel), args.user_id)
+        print(IDLE_HELP, flush=True)
+        try:
+            for line in sys.stdin:
+                if not cli.handle(line):
+                    break
+        except KeyboardInterrupt:
+            pass
+        finally:
+            cli.close()
     return 0
 
 

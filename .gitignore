@@ -76,3 +76,4 @@ cython_debug/
 
 # (from proto-go)
 gen/
+bin/

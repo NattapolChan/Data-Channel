@@ -50,14 +50,14 @@ Acquiring new registry has to be atomic, KEY = UUID.
 - `robot/{id}/status` is a data-plane topic that exists per 3-way session.
 - Liveness is a heartbeat lease (TTL = 3 x interval). Robot reconnects with the same `instance_id` keeps its session within TTL. Clean close marks it OFFLINE immediately without TTL.
 - `RegisterRobotRequest` carries an `instance_id` (UUID): a different instance is rejected while there is a lease, and takes over once it expires.
-- We need 3 CONNECTING state to avoid atomic lock blocking during waiting for ACK .
+- `CONNECTING` exists so no lock is held while waiting: `BeginConnect` claims the robot atomically (ONLINE -> CONNECTING) and releases the registry lock, then the Cloud spawns the Player and waits for `MeshReadyAck`. A concurrent `ConnectToRobot` sees `CONNECTING` and fails fast with `FAILED_PRECONDITION`.
 
 ## Connection Sequence
 1. User -> Cloud: `ConnectToRobot(robot_id, user_id)`.
 2. Cloud: ONLINE -> CONNECTING  and spawns player process, waits for report of its bound `player_ep` (stdout/pipe).
 3. Cloud -> Robot: `StartMeshDirective(session_id, session_token, player_ep)`.
 4. Robot: starts Zenoh node on port 0, notifies `player_ep`, sends `MeshReadyAck(session_id, success, robot_ep)`.
-5. Cloud: waits for `MeshReadyAck` with a bounded timeout (5s). On failure: kills Player, rolls Robot back to ONLINE, returns error to User. On success: IN_SESSION, returns `(session_id, session_token, player_ep, robot_ep)` to User.
+5. Cloud: waits for `MeshReadyAck` with a bounded timeout (`MeshReadyTimeout`, 7s). On failure: kills Player, rolls Robot back to ONLINE, returns error to User. On success: IN_SESSION, returns `(session_id, session_token, player_ep, robot_ep)` to User.
 6. User: starts Zenoh node on port 0, dials `player_ep` and `robot_ep`. Triangle is formed.
 
 ## Deployment

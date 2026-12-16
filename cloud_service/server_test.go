@@ -60,6 +60,7 @@ func newHarness(t *testing.T) *harness {
 	players := &fakePlayers{}
 	srv := NewServer(NewRegistry(time.Hour, time.Now), players, ServerConfig{
 		HeartbeatInterval: HeartbeatInterval,
+		HeartbeatTTL:      HeartbeatTTL,
 		MeshReadyTimeout:  testMeshReadyTimeout,
 	})
 	lis := bufconn.Listen(1 << 20)
@@ -162,7 +163,7 @@ func waitFor(t *testing.T, cond func() bool) {
 func TestRegisterAndList(t *testing.T) {
 	h := newHarness(t)
 	_, ack := h.connectRobot(t, "r1", "a", false)
-	if !ack.Accepted || ack.HeartbeatIntervalMs != HeartbeatInterval.Milliseconds() {
+	if !ack.Accepted || ack.HeartbeatIntervalMs != HeartbeatInterval.Milliseconds() || ack.HeartbeatTtlMs != HeartbeatTTL.Milliseconds() {
 		t.Fatalf("ack %+v", ack)
 	}
 	if got := h.status(t, "r1"); got != controlv1.RobotStatus_ROBOT_STATUS_ONLINE {
