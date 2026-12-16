@@ -48,14 +48,15 @@ def kinds(received):
 def test_triangle(triangle):
     proc, log_path, robot, robot_session, robot_ps, user, user_ps, received = triangle
 
-    assert wait_until(lambda: len(robot_ps.peers()) == 2 and len(user_ps.peers()) == 2), "direct links"
+    assert user.wait_ready(TIMEOUT_S)
+    assert len(robot_ps.peers()) == 2 and len(user_ps.peers()) == 2, "direct links"
 
     # pub/sub has no history: keep publishing, as the 1 Hz sensor loop does, until subscriptions propagate
     assert wait_until(lambda: robot_session.publish_sensor() or {"sensor", "processed"} <= kinds(received))
     processed = next(msg for kind, msg in received if kind == "processed")
     assert (processed.state, processed.status) == (25.5, "normal")
 
-    user.send_command("forward", 0.5)
+    user.send_command("forward", 0.5)  # sent once: must not be lost once wait_ready() returned
     assert wait_until(lambda: robot.motors == (0.5, 0.5))
     assert wait_until(lambda: any(k == "status" and m.type == "command_ack" for k, m in list(received)))
 

@@ -1,4 +1,5 @@
 import logging
+import threading
 import time
 from typing import Callable
 
@@ -26,6 +27,7 @@ class UserSession:
         self._robot_id = robot_id
         self._token = session_token
         self._on_receive = on_receive
+        self._peers_alive = {role: threading.Event() for role in ("robot", "player")}
 
     def start(self) -> None:
         rid = self._robot_id
@@ -33,7 +35,15 @@ class UserSession:
                                 (topics.processed(rid), ProcessedData),
                                 (topics.status(rid), StatusEvent)):
             self._ps.subscribe(topic, self._decoder(msg_type))
+        for role, alive_event in self._peers_alive.items():
+            self._ps.watch_liveliness(topics.alive(rid, role), self._liveliness_handler(role, alive_event))
         self._ps.declare_liveliness(topics.alive(rid, "user"))
+
+    def wait_ready(self, timeout: float) -> bool:
+        # each node declares its subscribers before its token, so seeing the token means
+        # commands sent from now on reach it
+        deadline = time.monotonic() + timeout
+        return all(e.wait(max(0.0, deadline - time.monotonic())) for e in self._peers_alive.values())
 
     def send_command(self, command: str, speed: float = 0.0) -> None:
         cmd = Command(command=command, speed=speed, session_token=self._token, ts_ns=time.time_ns())
@@ -42,6 +52,16 @@ class UserSession:
     def send_data(self, text: str) -> None:
         event = StatusEvent(source="user", type="data", detail=text, ts_ns=time.time_ns())
         self._ps.publish(topics.status(self._robot_id), event.SerializeToString(), Delivery.RELIABLE)
+
+    @staticmethod
+    def _liveliness_handler(role: str, alive_event: threading.Event) -> Callable[[bool], None]:
+        def on_change(alive: bool) -> None:
+            if alive:
+                alive_event.set()
+            else:
+                alive_event.clear()
+                log.warning("%s left", role)
+        return on_change
 
     def _decoder(self, msg_type: type[Proto]) -> Callable[[Message], None]:
         return lambda msg: self._on_receive(msg.topic, msg_type.FromString(msg.payload))

@@ -3,6 +3,7 @@ import logging
 import signal
 import sys
 
+from pkg import config
 from pkg.codec import MOVES
 from pkg.pubsub.zenoh_impl import ZenohPubSub
 from user.session import UserSession
@@ -21,24 +22,24 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 def run_repl(session: UserSession, ps: ZenohPubSub) -> None:
-    print(HELP)
+    print(HELP, flush=True)
     for line in sys.stdin:
         verb, _, rest = line.strip().partition(" ")
         if verb in MOVES:
             try:
                 session.send_command(verb, float(rest) if rest else 0.0)
             except ValueError:
-                print(HELP)
+                print(HELP, flush=True)
         elif verb == "stop":
             session.send_command("stop")
         elif verb == "send" and rest:
             session.send_data(rest)
         elif verb == "peers":
-            print(ps.peers())
+            print(ps.peers(), flush=True)
         elif verb == "quit":
             return
         elif verb:
-            print(HELP)
+            print(HELP, flush=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -57,6 +58,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         session = UserSession(ps, args.robot_id, args.session_token)
         session.start()
+        if not session.wait_ready(config.MESH_CONNECT_TIMEOUT_S):
+            log.error("robot or player not reachable")
+            return 1
         run_repl(session, ps)
     except KeyboardInterrupt:
         pass

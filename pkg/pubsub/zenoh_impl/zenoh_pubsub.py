@@ -1,4 +1,5 @@
 import json
+import time
 from typing import Any, Callable, List
 
 import zenoh
@@ -20,6 +21,7 @@ class ZenohPubSub(PubSub):
     def start(self, listen_endpoint: str, connect_peers: List[str]) -> int:
         self._session = zenoh.open(self._config(listen_endpoint, connect_peers))
         try:
+            self._wait_for_peers(len(connect_peers))
             return self._bound_port()
         except Exception:
             self.close()
@@ -65,6 +67,14 @@ class ZenohPubSub(PubSub):
         cfg.insert_json5("adminspace/enabled", "true")
         cfg.insert_json5("adminspace/permissions", '{"read": true, "write": false}')
         return cfg
+
+    def _wait_for_peers(self, expected: int) -> None:
+        # zenoh retries unreachable peers in the background instead of failing open()
+        deadline = time.monotonic() + config.MESH_CONNECT_TIMEOUT_S
+        while (connected := len(self._session.info.peers_zid())) < expected:
+            if time.monotonic() > deadline:
+                raise ConnectionError(f"connected to {connected}/{expected} peers")
+            time.sleep(config.ZENOH_POLL_S)
 
     def _bound_port(self) -> int:
         key = f"@/{self._session.info.zid()}/peer"
