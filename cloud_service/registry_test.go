@@ -39,13 +39,15 @@ func mustNil(t *testing.T, err error) {
 	}
 }
 
-func status(r *Registry, id string) Status {
+func status(t *testing.T, r *Registry, id string) Status {
+	t.Helper()
 	for _, info := range r.List() {
 		if info.ID == id {
 			return info.Status
 		}
 	}
-	return -1
+	t.Fatalf("robot %q not listed", id)
+	return StatusOffline
 }
 
 func TestDuplicateRegistration(t *testing.T) {
@@ -74,7 +76,7 @@ func TestTakeoverAfterStreamCloseDropsSession(t *testing.T) {
 	}
 	_, err = r.Register("r1", "b")
 	mustNil(t, err)
-	if got := status(r, "r1"); got != StatusOnline {
+	if got := status(t, r, "r1"); got != StatusOnline {
 		t.Fatalf("status %v", got)
 	}
 }
@@ -89,7 +91,7 @@ func TestOldInstanceCannotAffectSuccessor(t *testing.T) {
 		t.Fatalf("stale heartbeat: got %v", err)
 	}
 	r.MarkOffline("r1", "a")
-	if got := status(r, "r1"); got != StatusOnline {
+	if got := status(t, r, "r1"); got != StatusOnline {
 		t.Fatalf("stale MarkOffline changed successor to %v", got)
 	}
 }
@@ -145,12 +147,12 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatalf("wrong session: got %v", err)
 	}
 	mustNil(t, r.CompleteConnect("r1", s.ID))
-	if got := status(r, "r1"); got != StatusInSession {
+	if got := status(t, r, "r1"); got != StatusInSession {
 		t.Fatalf("status %v", got)
 	}
 
 	mustNil(t, r.EndSession("r1", s.ID))
-	if got := status(r, "r1"); got != StatusOnline {
+	if got := status(t, r, "r1"); got != StatusOnline {
 		t.Fatalf("status %v", got)
 	}
 	if err := r.EndSession("r1", s.ID); !errors.Is(err, ErrSessionMismatch) {
@@ -172,8 +174,8 @@ func TestSweepExpiresStaleRobots(t *testing.T) {
 	if len(expired) != 1 || expired[0] != (Expired{RobotID: "r1", SessionID: s.ID}) {
 		t.Fatalf("expired %+v", expired)
 	}
-	if status(r, "r1") != StatusOffline || status(r, "r2") != StatusOnline {
-		t.Fatalf("statuses %v %v", status(r, "r1"), status(r, "r2"))
+	if status(t, r, "r1") != StatusOffline || status(t, r, "r2") != StatusOnline {
+		t.Fatalf("statuses %v %v", status(t, r, "r1"), status(t, r, "r2"))
 	}
 	if len(r.Sweep()) != 0 {
 		t.Fatal("offline robot expired twice")

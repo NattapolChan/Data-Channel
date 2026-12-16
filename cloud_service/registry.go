@@ -109,10 +109,10 @@ func (r *Registry) BeginConnect(robotID string) (Session, error) {
 	defer r.mu.Unlock()
 	rb, ok := r.robots[robotID]
 	switch {
-		case !ok || rb.status == StatusOffline:
-			return Session{}, ErrRobotNotFound
-		case rb.status != StatusOnline:
-			return Session{}, ErrRobotBusy
+	case !ok || rb.status == StatusOffline:
+		return Session{}, ErrRobotNotFound
+	case rb.status != StatusOnline:
+		return Session{}, ErrRobotBusy
 	}
 	rb.status = StatusConnecting
 	rb.session = Session{ID: randomHex(), Token: randomHex()}

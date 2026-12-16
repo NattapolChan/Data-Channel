@@ -16,7 +16,3 @@
 
 ### Local Test
 - 3 Nodes run on a single host with Docker Compose and we simulate network latency with `tc netem` on the Docker bridge network (requires `cap_add: NET_ADMIN`)
-
-## Additional Lists:
-- Clock Synchronization
-- Simulate dropped network

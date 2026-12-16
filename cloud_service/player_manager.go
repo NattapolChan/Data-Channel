@@ -67,15 +67,15 @@ func (m *PlayerManager) Spawn(ctx context.Context, robotID, sessionID string) (s
 	timer := time.NewTimer(m.cfg.ReadyTimeout)
 	defer timer.Stop()
 	select {
-		case endpoint, ok := <-ready:
-			if ok {
-				return endpoint, nil
-			}
-			err = errors.New("player exited before READY")
-		case <-timer.C:
-			err = errors.New("player not ready in time")
-		case <-ctx.Done():
-			err = ctx.Err()
+	case endpoint, ok := <-ready:
+		if ok {
+			return endpoint, nil
+		}
+		err = errors.New("player exited before READY")
+	case <-timer.C:
+		err = errors.New("player not ready in time")
+	case <-ctx.Done():
+		err = ctx.Err()
 	}
 	signalGroup(p, syscall.SIGKILL)
 	<-p.done
@@ -124,7 +124,7 @@ func (m *PlayerManager) supervise(sessionID string, p *player, stdout io.Reader,
 		}
 	}
 	close(ready)
-	_, _ = io.Copy(io.Discard, stdout)
+	_, _ = io.Copy(os.Stderr, stdout)
 	err := p.cmd.Wait()
 
 	m.mu.Lock()
@@ -137,5 +137,5 @@ func (m *PlayerManager) supervise(sessionID string, p *player, stdout io.Reader,
 }
 
 func signalGroup(p *player, sig syscall.Signal) {
-	_ = syscall.Kill(-p.cmd.Process.Pid, sig) // ESRCH if already gone
+	_ = syscall.Kill(-p.cmd.Process.Pid, sig)
 }

@@ -10,9 +10,9 @@ Real-time, 3-node peer-to-peer data channel connecting a **Robot** (edge simulat
                     v
               Player (Cloud)
                  /     \
-       Data     /       \     Data
-      (PubSub) /         \   (PubSub)
-              /           \
+       Data     /   ^   \     Data
+      (PubSub) / <Zenoh> \   (PubSub)
+              /     v     \
            Robot <------> User
 ```
 
@@ -63,13 +63,16 @@ Acquiring new registry has to be atomic, KEY = UUID.
 - `ConnectToRobot` gives a `session_id` + `session_token`. Robot rejects commands with a mismatched token, and `DisconnectFromRobot` requires it. For now we can use plaintext token. Production will need TLS on gRPC, or access control.
 
 ## Future (If have time)
+- Check all `rg "NOTES: "`
 - Scaling: scales horizontally via Kubernetes Deployment + LoadBalancer backed by etcd. PlayerManager -> K8sPlayerManager that spawns ephemeral Player Pods/microVMs per session (make sure no changes to core orchestration logic).
+- Simulate dropped network
 - Remote Players: if player runs in k8s pods, have to change python -> subprocess from stdout and process to gRPC callback to the cloud (`ReportPlayerReady(session_id, player_ep)`) and liveness via heartbeat.
 - Player resource isolation: PlayerManager runs each Player in its own cgroup (v2: `memory.max`, `cpu.max`, `pids.max`.
 - Multiple Users per Robot: one operator holding the token plus read-only viewers.
 - Caching of robot states: Cache latest status and sensor payloads so newly connected Users see immediate state without waiting for the next subsequent data.
 - Large Payloads / Video: Decouple onto WebRTC/RTP and allow packet drop.
 - Check if protobuf saves latency here. Or JSON is enough.
+- Does Clock being synchronized on same machine affect the perf results
 
 # Message Spec
 All payloads are using protobuf and decoded to JSON during display.

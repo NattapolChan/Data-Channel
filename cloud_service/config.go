@@ -10,7 +10,7 @@ const (
 	HeartbeatTTL      = 3 * HeartbeatInterval
 
 	// sweep check for liveliness
-	SweepInterval     = HeartbeatInterval / 2
+	SweepInterval = HeartbeatInterval / 2
 
 	PlayerReadyTimeout = 5 * time.Second
 	PlayerStopTimeout  = 3 * time.Second
