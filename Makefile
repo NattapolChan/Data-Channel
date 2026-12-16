@@ -1,14 +1,25 @@
 PYTHON ?= python3
+export PATH := $(shell go env GOPATH)/bin:$(PATH)
+MODULE := github.com/NattapolChan/GeneralRobotics-TakeHome
 
-.PHONY: proto test test-py test-go
+.PHONY: proto proto-py proto-go test test-py test-go cloud
 
-proto:
-	$(PYTHON) -m grpc_tools.protoc -I proto --python_out=pkg/codec --pyi_out=pkg/codec proto/messages.proto
+proto: proto-py proto-go
+
+proto-py:
+	$(PYTHON) -m grpc_tools.protoc -Ipkg/codec=proto --python_out=. --pyi_out=. proto/messages.proto
+	$(PYTHON) -m grpc_tools.protoc -Ipkg/codec=proto --python_out=. --pyi_out=. --grpc_python_out=. proto/control.proto
+
+proto-go:
+	protoc -I proto --go_out=. --go_opt=module=$(MODULE) --go-grpc_out=. --go-grpc_opt=module=$(MODULE) proto/control.proto
 
 test: test-py test-go
 
-test-py: proto
+test-py: proto-py
 	$(PYTHON) -m pytest -q
 
-test-go:
-	PYTHON=$(PYTHON) go test -race ./...
+test-go: proto-go
+	PYTHON=$(PYTHON) go test -race -count=1 ./...
+
+cloud: proto-go
+	go build -o bin/cloud ./cloud_service/cmd/cloud
