@@ -99,9 +99,13 @@ def main(argv: list[str] | None = None) -> int:
     channel = grpc.insecure_channel(args.cloud, options=config.GRPC_CHANNEL_OPTIONS)
     try:
         player.start()
-        stream = ControlServiceStub(channel).PlayerStream(iter(outbox.get, None))
         try:
+            grpc.channel_ready_future(channel).result(timeout=config.RPC_TIMEOUT_S)
+            stream = ControlServiceStub(channel).PlayerStream(iter(outbox.get, None))
             next(stream)
+        except grpc.FutureTimeoutError:
+            log.error("cloud unreachable")
+            return 1
         except grpc.RpcError as e:
             log.error("cloud rejected registration: %s", e.code().name)
             return 1

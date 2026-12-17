@@ -2,7 +2,7 @@ PYTHON ?= python3
 export PATH := $(shell go env GOPATH 2>/dev/null)/bin:$(PATH)
 MODULE := github.com/NattapolChan/GeneralRobotics-TakeHome
 
-.PHONY: proto proto-py proto-go test test-py test-go cloud
+.PHONY: proto proto-py proto-go test test-py test-go cloud bench
 
 proto: proto-py proto-go
 
@@ -23,3 +23,6 @@ test-go: proto-go
 
 cloud: proto-go
 	go build -o bin/cloud ./cloud_service/cmd/cloud
+
+bench: proto-py
+	$(PYTHON) -m bench.latency

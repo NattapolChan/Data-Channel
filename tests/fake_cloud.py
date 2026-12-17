@@ -12,7 +12,10 @@ class FakeCloud(ControlServiceServicer):
 
     def __init__(self) -> None:
         self.registered: queue.Queue[pb.RegisterPlayerRequest] = queue.Queue()
-        self._server = grpc.server(ThreadPoolExecutor(max_workers=8))
+        self._server = grpc.server(ThreadPoolExecutor(max_workers=8), options=[
+            ("grpc.http2.min_ping_interval_without_data_ms", 500),
+            ("grpc.keepalive_permit_without_calls", 1),
+        ])
         add_ControlServiceServicer_to_server(self, self._server)
         self.addr = f"127.0.0.1:{self._server.add_insecure_port('127.0.0.1:0')}"
         self._server.start()

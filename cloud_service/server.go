@@ -32,22 +32,21 @@ type Server struct {
 	auth     Authenticator
 	cfg      ServerConfig
 
-	mu      sync.Mutex
-	streams map[string]*robotStream                 // robotID IN_SESSION
-	pending map[string]chan *controlv1.MeshReadyAck // sessionID CONNECTING
-	spawned map[string]*spawnedPlayer               // sessionID -> player not yet registered
+	mu         sync.Mutex
+	streams    map[string]*robotStream // robotID -> its open RobotStream
+	connecting map[string]*connecting  // sessionID -> ConnectToRobot waiting for its Player and robot
 }
 
-type spawnedPlayer struct {
-	robotID    string
-	token      string
-	registered chan string // player's endpoint
+type connecting struct {
+	robotID     string
+	spawnToken  string
+	playerReady chan string // Player's endpoint
+	meshReady   chan *controlv1.MeshReadyAck
 }
 
 type robotStream struct {
-	instanceID string
-	mu         sync.Mutex
-	stream     controlv1.ControlService_RobotStreamServer
+	mu     sync.Mutex
+	stream controlv1.ControlService_RobotStreamServer
 }
 
 func (rs *robotStream) send(d *controlv1.CloudDirective) error {
@@ -58,13 +57,12 @@ func (rs *robotStream) send(d *controlv1.CloudDirective) error {
 
 func NewServer(registry *Registry, players Players, auth Authenticator, cfg ServerConfig) *Server {
 	return &Server{
-		registry: registry,
-		players:  players,
-		auth:     auth,
-		cfg:      cfg,
-		streams:  map[string]*robotStream{},
-		pending:  map[string]chan *controlv1.MeshReadyAck{},
-		spawned:  map[string]*spawnedPlayer{},
+		registry:   registry,
+		players:    players,
+		auth:       auth,
+		cfg:        cfg,
+		streams:    map[string]*robotStream{},
+		connecting: map[string]*connecting{},
 	}
 }
 
@@ -81,20 +79,20 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 	if reg == nil || reg.RobotId == "" || reg.InstanceId == "" {
 		return status.Error(codes.InvalidArgument, "first message must be register with robot_id and instance_id")
 	}
-	robotID := reg.RobotId
+	robotID, instanceID := reg.RobotId, reg.InstanceId
 	if caller != robotID {
 		return status.Errorf(codes.PermissionDenied, "%q may not register as robot %q", caller, robotID)
 	}
 
-	dropped, err := s.registry.Register(robotID, reg.InstanceId)
+	dropped, err := s.registry.Register(robotID, instanceID)
 	if err != nil {
 		_ = stream.Send(&controlv1.CloudDirective{Directive: &controlv1.CloudDirective_RegisterAck{RegisterAck: &controlv1.RegisterRobotAck{ErrorMessage: err.Error()}}})
 		return status.Error(codes.AlreadyExists, err.Error())
 	}
 	s.players.Stop(dropped)
-	log.Printf("robot %s registered (instance %s)", robotID, reg.InstanceId)
+	log.Printf("robot %s registered (instance %s)", robotID, instanceID)
 
-	rs := &robotStream{instanceID: reg.InstanceId, stream: stream}
+	rs := &robotStream{stream: stream}
 	if err := rs.send(s.registerAck(s.registry.SessionID(robotID))); err != nil {
 		return err
 	}
@@ -113,7 +111,7 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 	for {
 		ev, err := stream.Recv()
 		if errors.Is(err, io.EOF) { // clean shutdown
-			s.players.Stop(s.registry.MarkOffline(robotID, rs.instanceID))
+			s.players.Stop(s.registry.MarkOffline(robotID, instanceID))
 			return nil
 		}
 		if err != nil {
@@ -121,7 +119,7 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 		}
 		switch e := ev.Event.(type) {
 		case *controlv1.RobotEvent_Heartbeat:
-			if err := s.registry.Heartbeat(robotID, rs.instanceID); err != nil {
+			if err := s.registry.Heartbeat(robotID, instanceID); err != nil {
 				return status.Error(codes.NotFound, err.Error()) // robot must register again
 			}
 		case *controlv1.RobotEvent_MeshReady:
@@ -164,21 +162,22 @@ func (s *Server) ConnectToRobot(ctx context.Context, req *controlv1.ConnectToRob
 		}
 	}()
 
-	ack := make(chan *controlv1.MeshReadyAck, 1)
+	c := &connecting{robotID: robotID, spawnToken: randomHex(),
+		playerReady: make(chan string, 1), meshReady: make(chan *controlv1.MeshReadyAck, 1)}
 	s.mu.Lock()
-	s.pending[sess.ID] = ack // before StartMesh, so an early ack is not lost
+	s.connecting[sess.ID] = c
 	rs := s.streams[robotID]
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		delete(s.pending, sess.ID)
+		delete(s.connecting, sess.ID)
 		s.mu.Unlock()
 	}()
 	if rs == nil {
 		return nil, status.Error(codes.Unavailable, "robot has no control stream")
 	}
 
-	playerEP, err := s.startPlayer(ctx, robotID, sess.ID)
+	playerEP, err := s.startPlayer(ctx, sess.ID, c)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +192,7 @@ func (s *Server) ConnectToRobot(ctx context.Context, req *controlv1.ConnectToRob
 	defer timer.Stop()
 	var ready *controlv1.MeshReadyAck
 	select {
-	case ready = <-ack:
+	case ready = <-c.meshReady:
 	case <-timer.C:
 		return nil, status.Error(codes.DeadlineExceeded, "robot did not join the mesh in time")
 	case <-ctx.Done():
@@ -216,25 +215,15 @@ func (s *Server) ConnectToRobot(ctx context.Context, req *controlv1.ConnectToRob
 	}, nil
 }
 
-func (s *Server) startPlayer(ctx context.Context, robotID, sessionID string) (string, error) {
-	p := &spawnedPlayer{robotID: robotID, token: randomHex(), registered: make(chan string, 1)}
-	s.mu.Lock()
-	s.spawned[sessionID] = p
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.spawned, sessionID)
-		s.mu.Unlock()
-	}()
-
-	exited, err := s.players.Start(robotID, sessionID, p.token)
+func (s *Server) startPlayer(ctx context.Context, sessionID string, c *connecting) (string, error) {
+	exited, err := s.players.Start(c.robotID, sessionID, c.spawnToken)
 	if err != nil {
 		return "", status.Errorf(codes.Internal, "start player: %v", err)
 	}
 	timer := time.NewTimer(s.cfg.PlayerReadyTimeout)
 	defer timer.Stop()
 	select {
-	case ep := <-p.registered:
+	case ep := <-c.playerReady:
 		return ep, nil
 	case <-exited:
 		return "", status.Error(codes.Internal, "player exited before registering")
@@ -251,13 +240,13 @@ func (s *Server) PlayerStream(stream controlv1.ControlService_PlayerStreamServer
 		return err
 	}
 	s.mu.Lock()
-	p := s.spawned[reg.SessionId]
+	c := s.connecting[reg.SessionId]
 	s.mu.Unlock()
-	if p == nil || subtle.ConstantTimeCompare([]byte(p.token), []byte(reg.SpawnToken)) != 1 {
+	if c == nil || subtle.ConstantTimeCompare([]byte(c.spawnToken), []byte(reg.SpawnToken)) != 1 {
 		return status.Error(codes.PermissionDenied, "unknown session or wrong spawn token")
 	}
 	select {
-	case p.registered <- reg.PlayerEndpoint:
+	case c.playerReady <- reg.PlayerEndpoint:
 	default:
 		return status.Error(codes.AlreadyExists, "player already registered")
 	}
@@ -269,7 +258,7 @@ func (s *Server) PlayerStream(stream controlv1.ControlService_PlayerStreamServer
 			break
 		}
 	}
-	s.endSession(p.robotID, reg.SessionId, "player exited")
+	s.endSession(c.robotID, reg.SessionId, "player exited")
 	return nil
 }
 
@@ -307,11 +296,11 @@ func (s *Server) endSession(robotID, sessionID, reason string) {
 
 func (s *Server) deliverMeshReady(ack *controlv1.MeshReadyAck) {
 	s.mu.Lock()
-	ch := s.pending[ack.SessionId]
+	c := s.connecting[ack.SessionId]
 	s.mu.Unlock()
-	if ch != nil {
+	if c != nil {
 		select {
-		case ch <- ack:
+		case c.meshReady <- ack:
 		default:
 		}
 	}
