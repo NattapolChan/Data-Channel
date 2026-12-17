@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from pkg import topics
@@ -17,15 +19,15 @@ def mesh():
     robot_ps.start("", [])
     user_ps.start("", [])
     robot = SimulatedRobot()
-    session = RobotSession(robot_ps, robot, RID, TOKEN)
+    session = RobotSession(robot_ps, robot, RID, "s1", TOKEN)
     session.start()
     statuses = []
     user_ps.subscribe(topics.status(RID), lambda m: statuses.append(StatusEvent.FromString(m.payload)))
     return robot, session, user_ps, statuses
 
 
-def send(user_ps, command, token=TOKEN, speed=0.0):
-    cmd = Command(command=command, speed=speed, session_token=token)
+def send(user_ps, command, token=TOKEN, speed=0.0, age_s=0.0):
+    cmd = Command(command=command, speed=speed, session_token=token, ts_ns=time.time_ns() - int(age_s * 1e9))
     user_ps.publish(topics.command(RID), cmd.SerializeToString())
 
 
@@ -47,6 +49,17 @@ def test_rejected_command_does_not_move_robot(mesh, command, token, error):
     send(user_ps, command, token=token)
     assert robot.motors == (0.0, 0.0)
     assert (statuses[-1].type, statuses[-1].detail) == ("command_rejected", error)
+
+
+def test_stale_move_is_rejected_but_stale_stop_runs(mesh):
+    robot, _, user_ps, statuses = mesh
+    send(user_ps, "forward", speed=0.5)
+    send(user_ps, "forward", speed=0.9, age_s=2.0)
+    assert robot.motors == (0.5, 0.5)
+    assert (statuses[-1].type, statuses[-1].detail) == ("command_rejected", "stale command")
+
+    send(user_ps, "stop", age_s=2.0)
+    assert robot.motors == (0.0, 0.0)
 
 
 def test_user_loss_stops_robot_but_only_end_closes_the_session(mesh):

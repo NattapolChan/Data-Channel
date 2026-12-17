@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import grpc
 import pytest
 
+from pkg import auth
 from pkg.codec import control_pb2 as pb
 from pkg.codec.control_pb2_grpc import ControlServiceStub
 from tests.helpers import ROOT, TIMEOUT_S, spawn, stop_process, wait_until
@@ -73,7 +74,7 @@ def launch(cloud, tmp_path):
 
 
 def status(stub: ControlServiceStub) -> str:
-    robots = stub.ListRobots(pb.ListRobotsRequest(), timeout=TIMEOUT_S).robots
+    robots = stub.ListRobots(pb.ListRobotsRequest(), timeout=TIMEOUT_S, metadata=auth.bearer("test")).robots
     return next((pb.RobotStatus.Name(r.status) for r in robots if r.robot_id == RID), "MISSING")
 
 
@@ -139,3 +140,13 @@ def test_user_crash_stops_robot_and_ends_session(cloud, launch):
     user.send_signal(signal.SIGKILL)  # no Disconnect call: only the liveliness lease reveals it
     assert wait_until(lambda: logged(robot_log, "-> (0.00, 0.00)")), "robot deadman on user crash"
     assert wait_until(lambda: status(stub) == "ROBOT_STATUS_ONLINE"), "player exit ends the session"
+
+
+def test_cloud_ending_the_session_closes_the_user_node_at_once(cloud, launch):
+    _, stub, _ = cloud
+    robot, robot_log = launch.robot()
+    assert wait_until(lambda: status(stub) == "ROBOT_STATUS_ONLINE")
+
+    _, out, _ = connect(launch.user, robot_log)
+    robot.send_signal(signal.SIGTERM)
+    assert wait_until(lambda: logged(out, "session ended by the cloud")), "without waiting for the next command"
