@@ -1,5 +1,5 @@
 PYTHON ?= python3
-export PATH := $(shell go env GOPATH)/bin:$(PATH)
+export PATH := $(shell go env GOPATH 2>/dev/null)/bin:$(PATH)
 MODULE := github.com/NattapolChan/GeneralRobotics-TakeHome
 
 .PHONY: proto proto-py proto-go test test-py test-go cloud

@@ -1,22 +1,31 @@
 x-node: &node
   init: true          # PID 1 forwards SIGTERM and reaps children
   cap_add: [NET_ADMIN] # tc netem inside the container (scripts/netem.sh)
+  mem_limit: 256m
+  cpus: 0.5
+  pids_limit: 64
 
 services:
   cloud:
     <<: *node
     build: {context: ., target: cloud}
     command: ["--listen", ":50051", "--advertise-host", "cloud"]
+    # now still one cgroup for the control plane and every Player
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
 
   robot:
     <<: *node
     build: {context: ., target: python}
+    image: robotchannel-python # shared with user
     command: ["python", "-m", "robot.agent", "--robot-id", "r1", "--cloud", "cloud:50051", "--advertise-host", "robot"]
     depends_on: [cloud]
 
   user:
     <<: *node
     build: {context: ., target: python}
+    image: robotchannel-python
     command: ["python", "-m", "user.cli", "--cloud", "cloud:50051"]
     stdin_open: true
     tty: true

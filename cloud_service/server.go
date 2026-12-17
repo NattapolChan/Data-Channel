@@ -21,7 +21,6 @@ type Players interface {
 
 type ServerConfig struct {
 	HeartbeatInterval time.Duration
-	HeartbeatTTL      time.Duration
 	MeshReadyTimeout  time.Duration
 }
 
@@ -29,6 +28,7 @@ type Server struct {
 	controlv1.UnimplementedControlServiceServer
 	registry *Registry
 	players  Players
+	auth     Authenticator
 	cfg      ServerConfig
 
 	mu      sync.Mutex
@@ -48,10 +48,11 @@ func (rs *robotStream) send(d *controlv1.CloudDirective) error {
 	return rs.stream.Send(d)
 }
 
-func NewServer(registry *Registry, players Players, cfg ServerConfig) *Server {
+func NewServer(registry *Registry, players Players, auth Authenticator, cfg ServerConfig) *Server {
 	return &Server{
 		registry: registry,
 		players:  players,
+		auth:     auth,
 		cfg:      cfg,
 		streams:  map[string]*robotStream{},
 		pending:  map[string]chan *controlv1.MeshReadyAck{},
@@ -59,6 +60,10 @@ func NewServer(registry *Registry, players Players, cfg ServerConfig) *Server {
 }
 
 func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) error {
+	caller, err := identity(stream.Context(), s.auth)
+	if err != nil {
+		return err
+	}
 	first, err := stream.Recv()
 	if err != nil {
 		return err
@@ -68,6 +73,9 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 		return status.Error(codes.InvalidArgument, "first message must be register with robot_id and instance_id")
 	}
 	robotID := reg.RobotId
+	if caller != robotID {
+		return status.Errorf(codes.PermissionDenied, "%q may not register as robot %q", caller, robotID)
+	}
 
 	dropped, err := s.registry.Register(robotID, reg.InstanceId)
 	if err != nil {
@@ -115,7 +123,10 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 	}
 }
 
-func (s *Server) ListRobots(context.Context, *controlv1.ListRobotsRequest) (*controlv1.ListRobotsResponse, error) {
+func (s *Server) ListRobots(ctx context.Context, _ *controlv1.ListRobotsRequest) (*controlv1.ListRobotsResponse, error) {
+	if _, err := identity(ctx, s.auth); err != nil {
+		return nil, err
+	}
 	resp := &controlv1.ListRobotsResponse{}
 	for _, info := range s.registry.List() {
 		resp.Robots = append(resp.Robots, &controlv1.RobotInfo{
@@ -128,6 +139,10 @@ func (s *Server) ListRobots(context.Context, *controlv1.ListRobotsRequest) (*con
 }
 
 func (s *Server) ConnectToRobot(ctx context.Context, req *controlv1.ConnectToRobotRequest) (*controlv1.ConnectToRobotResponse, error) {
+	user, err := identity(ctx, s.auth)
+	if err != nil {
+		return nil, err
+	}
 	robotID := req.RobotId
 	sess, err := s.registry.BeginConnect(robotID)
 	if err != nil {
@@ -183,7 +198,7 @@ func (s *Server) ConnectToRobot(ctx context.Context, req *controlv1.ConnectToRob
 	}
 
 	connected = true
-	log.Printf("session %s started for robot %s", sess.ID, robotID)
+	log.Printf("session %s started for robot %s by user %s", sess.ID, robotID, user)
 	return &controlv1.ConnectToRobotResponse{
 		SessionId:      sess.ID,
 		SessionToken:   sess.Token,
@@ -192,7 +207,10 @@ func (s *Server) ConnectToRobot(ctx context.Context, req *controlv1.ConnectToRob
 	}, nil
 }
 
-func (s *Server) DisconnectFromRobot(_ context.Context, req *controlv1.DisconnectRequest) (*controlv1.DisconnectResponse, error) {
+func (s *Server) DisconnectFromRobot(ctx context.Context, req *controlv1.DisconnectRequest) (*controlv1.DisconnectResponse, error) {
+	if _, err := identity(ctx, s.auth); err != nil {
+		return nil, err
+	}
 	if err := s.registry.CheckToken(req.RobotId, req.SessionId, req.SessionToken); err != nil {
 		return nil, toStatus(err)
 	}
@@ -242,7 +260,7 @@ func (s *Server) registerAck(sessionID string) *controlv1.CloudDirective {
 	return &controlv1.CloudDirective{Directive: &controlv1.CloudDirective_RegisterAck{RegisterAck: &controlv1.RegisterRobotAck{
 		Accepted:            true,
 		HeartbeatIntervalMs: s.cfg.HeartbeatInterval.Milliseconds(),
-		HeartbeatTtlMs:      s.cfg.HeartbeatTTL.Milliseconds(),
+		HeartbeatTtlMs:      s.registry.ttl.Milliseconds(), // the registry's lease is the one truth
 		SessionId:           sessionID,
 	}}}
 }

@@ -35,9 +35,8 @@ func main() {
 			srv.HandlePlayerExit(robotID, sessionID, err)
 		},
 	})
-	srv = cs.NewServer(registry, players, cs.ServerConfig{
+	srv = cs.NewServer(registry, players, cs.MockAuth{}, cs.ServerConfig{
 		HeartbeatInterval: cs.HeartbeatInterval,
-		HeartbeatTTL:      cs.HeartbeatTTL,
 		MeshReadyTimeout:  cs.MeshReadyTimeout,
 	})
 

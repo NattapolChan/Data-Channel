@@ -33,7 +33,6 @@ message RobotEvent {
 message RegisterRobotRequest {
   string robot_id = 1;
   string instance_id = 2; // UUID per process start
-  map<string, string> metadata = 3;
 }
 
 message Heartbeat {
@@ -88,8 +87,7 @@ message ListRobotsResponse {
 }
 
 message ConnectToRobotRequest {
-  string robot_id = 1;
-  string user_id = 2;
+  string robot_id = 1; // the user is identified by the call's bearer token
 }
 
 message ConnectToRobotResponse {

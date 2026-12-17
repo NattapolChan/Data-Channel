@@ -11,8 +11,6 @@ from pkg.pubsub import Delivery, Message, PubSub
 
 log = logging.getLogger("user")
 
-Receiver = Callable[[str, Proto], None]
-
 def log_received(topic: str, msg: Proto) -> None:
     latency = ""
     if isinstance(msg, (SensorData, ProcessedData)):
@@ -21,12 +19,10 @@ def log_received(topic: str, msg: Proto) -> None:
 
 
 class UserSession:
-    def __init__(self, ps: PubSub, robot_id: str, session_token: str,
-                 on_receive: Receiver = log_received) -> None:
+    def __init__(self, ps: PubSub, robot_id: str, session_token: str) -> None:
         self._ps = ps
         self._robot_id = robot_id
         self._token = session_token
-        self._on_receive = on_receive
         self._peers_alive = {role: threading.Event() for role in ("robot", "player")}
         self.ended = threading.Event()
 
@@ -68,4 +64,4 @@ class UserSession:
         return on_change
 
     def _decoder(self, msg_type: type[Proto]) -> Callable[[Message], None]:
-        return lambda msg: self._on_receive(msg.topic, msg_type.FromString(msg.payload))
+        return lambda msg: log_received(msg.topic, msg_type.FromString(msg.payload))

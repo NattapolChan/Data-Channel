@@ -9,7 +9,7 @@ import uuid
 
 import grpc
 
-from pkg import config
+from pkg import auth, config
 from pkg.codec import control_pb2 as pb
 from pkg.codec.control_pb2_grpc import ControlServiceStub
 from pkg.pubsub.zenoh_impl import ZenohPubSub
@@ -42,7 +42,7 @@ class RobotAgent:
         self._outbox: queue.Queue = queue.Queue()
         self._ttl_s = 0.0
         self._lock = threading.Lock()
-        self._mesh: tuple[str, ZenohPubSub, RobotSession] | None = None
+        self._mesh: RobotSession | None = None
         self._watchdog: threading.Timer | None = None
 
     def run(self) -> None:
@@ -68,7 +68,7 @@ class RobotAgent:
             # held only for a DROP publish, which never blocks; keeps end() from closing the node mid-publish
             with self._lock:
                 if self._mesh:
-                    self._mesh[2].publish_sensor()
+                    self._mesh.publish_sensor()
 
     def _run_stream(self) -> None:
         outbox: queue.Queue = queue.Queue()
@@ -79,7 +79,9 @@ class RobotAgent:
         done = threading.Event()
         with grpc.insecure_channel(self._cloud_addr, options=CHANNEL_OPTIONS) as channel:
             try:
-                for d in ControlServiceStub(channel).RobotStream(iter(outbox.get, None)):
+                stream = ControlServiceStub(channel).RobotStream(iter(outbox.get, None),
+                                                                 metadata=auth.bearer(self._robot_id))
+                for d in stream:
                     kind = d.WhichOneof("directive")
                     if kind == "register_ack":
                         self._on_registered(d.register_ack, outbox, done)
@@ -95,7 +97,7 @@ class RobotAgent:
             raise Rejected(ack.error_message)
         self._cancel_watchdog()
         with self._lock:
-            stale = self._mesh is not None and self._mesh[0] != ack.session_id
+            stale = self._mesh is not None and self._mesh.session_id != ack.session_id
         if stale:  # Message from another session that already stopped
             self._end_mesh("cloud no longer holds this session")
         self._ttl_s = ack.heartbeat_ttl_ms / 1000
@@ -117,24 +119,22 @@ class RobotAgent:
         except Exception as e:
             log.exception("failed to join mesh for session %s", d.session_id)
             return pb.MeshReadyAck(session_id=d.session_id, success=False, error_message=str(e))
-        session = RobotSession(ps, self._robot, self._robot_id, d.session_token)
+        session = RobotSession(ps, self._robot, self._robot_id, d.session_id, d.session_token)
         session.start()
         with self._lock:
-            self._mesh = (d.session_id, ps, session)
+            self._mesh = session
         endpoint = f"tcp/{self._advertise_host}:{port}"
         log.info("joined mesh for session %s at %s", d.session_id, endpoint)
         return pb.MeshReadyAck(session_id=d.session_id, success=True, robot_endpoint=endpoint)
 
     def _end_mesh(self, reason: str, session_id: str = "") -> None:
         with self._lock:
-            mesh = self._mesh
-            if mesh is None or (session_id and mesh[0] != session_id):
+            session = self._mesh
+            if session is None or (session_id and session.session_id != session_id):
                 return
             self._mesh = None
-        sid, ps, session = mesh
         session.end()
-        ps.close()
-        log.info("left mesh for session %s: %s", sid, reason)
+        log.info("left mesh for session %s: %s", session.session_id, reason)
 
     def _arm_watchdog(self) -> None:
         with self._lock:
@@ -156,9 +156,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--robot-id", required=True)
     p.add_argument("--cloud", default=config.CLOUD_ADDR)
     p.add_argument("--listen-host", default="0.0.0.0")
-    p.add_argument("--listen-port", type=int, default=0)
     p.add_argument("--advertise-host", required=True)
-    p.add_argument("--sensor-period", type=float, default=config.SENSOR_PERIOD_S)
     return p.parse_args(argv)
 
 
@@ -168,10 +166,10 @@ def main(argv: list[str] | None = None) -> int:
                         format=f"%(asctime)s robot[{args.robot_id}] %(message)s")
 
     agent = RobotAgent(SimulatedRobot(), args.robot_id, args.cloud,
-                       f"tcp/{args.listen_host}:{args.listen_port}", args.advertise_host)
+                       f"tcp/{args.listen_host}:0", args.advertise_host)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: agent.shutdown())
-    threading.Thread(target=agent.publish_sensors, args=(args.sensor_period,), daemon=True).start()
+    threading.Thread(target=agent.publish_sensors, args=(config.SENSOR_PERIOD_S,), daemon=True).start()
     try:
         agent.run()
     except Rejected as e:

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import grpc
 
-from pkg import config
+from pkg import auth, config
 from pkg.codec import MOVES
 from pkg.codec import control_pb2 as pb
 from pkg.codec.control_pb2_grpc import ControlServiceStub
@@ -32,7 +32,7 @@ class Connection:
 class Cli:
     def __init__(self, stub: ControlServiceStub, user_id: str) -> None:
         self._stub = stub
-        self._user_id = user_id
+        self._auth = auth.bearer(user_id)
         self._conn: Connection | None = None
         self._lock = threading.Lock()  # the input loop and the session-end watcher both change _conn
 
@@ -79,7 +79,7 @@ class Cli:
             print(SESSION_HELP)
 
     def _list(self) -> None:
-        resp = self._stub.ListRobots(pb.ListRobotsRequest(), timeout=config.RPC_TIMEOUT_S)
+        resp = self._stub.ListRobots(pb.ListRobotsRequest(), timeout=config.RPC_TIMEOUT_S, metadata=self._auth)
         now = time.time_ns()
         for r in resp.robots:
             status = pb.RobotStatus.Name(r.status).removeprefix("ROBOT_STATUS_")
@@ -88,8 +88,8 @@ class Cli:
             print("no robots registered")
 
     def _connect(self, robot_id: str) -> None:
-        req = pb.ConnectToRobotRequest(robot_id=robot_id, user_id=self._user_id)
-        resp = self._stub.ConnectToRobot(req, timeout=config.CONNECT_TIMEOUT_S)
+        req = pb.ConnectToRobotRequest(robot_id=robot_id)
+        resp = self._stub.ConnectToRobot(req, timeout=config.CONNECT_TIMEOUT_S, metadata=self._auth)
         ps = ZenohPubSub()
         try:
             ps.start("tcp/127.0.0.1:0", [resp.player_endpoint, resp.robot_endpoint])
@@ -127,7 +127,7 @@ class Cli:
     def _disconnect(self, robot_id: str, resp: pb.ConnectToRobotResponse) -> None:
         req = pb.DisconnectRequest(robot_id=robot_id, session_id=resp.session_id, session_token=resp.session_token)
         try:
-            self._stub.DisconnectFromRobot(req, timeout=config.RPC_TIMEOUT_S)
+            self._stub.DisconnectFromRobot(req, timeout=config.RPC_TIMEOUT_S, metadata=self._auth)
         except grpc.RpcError as e:
             log.warning("disconnect: %s", e.code().name)  # the session may have ended already
 

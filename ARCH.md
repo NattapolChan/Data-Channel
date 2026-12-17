@@ -71,6 +71,7 @@ Acquiring new registry has to be atomic, KEY = UUID.
 - Publishers should not be blocked on slow subscribers. `sensor`/`processed` use Zenoh `CongestionControl.DROP`; `command` uses `BLOCK` + reliable. Subscriber callbacks never block (they run on Zenoh threads).
 
 ## Security
+- Identity (who calls the control plane): every gRPC call carries `authorization: Bearer <token>`, verified by the cloud `Authenticator`. `MockAuth` treats the token as the caller id.
 - `ConnectToRobot` gives a `session_id` + `session_token`. Robot rejects commands with a mismatched token, and `DisconnectFromRobot` requires it. For now we can use plaintext token. Production will need TLS on gRPC, or access control.
 
 ## Future (If have time)

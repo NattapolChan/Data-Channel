@@ -9,7 +9,8 @@ from pkg.pubsub import Delivery, Message, PubSub
 log = logging.getLogger("robot")
 
 class RobotSession:
-    def __init__(self, ps: PubSub, robot, robot_id: str, session_token: str) -> None:
+    def __init__(self, ps: PubSub, robot, robot_id: str, session_id: str, session_token: str) -> None:
+        self.session_id = session_id
         self._ps = ps
         self._robot = robot
         self._robot_id = robot_id
@@ -31,6 +32,7 @@ class RobotSession:
         with self._lock:
             self._token = None
             self._robot.stop()
+        self._ps.close()
 
     def _on_command(self, msg: Message) -> None:
         cmd = Command.FromString(msg.payload)
@@ -44,7 +46,7 @@ class RobotSession:
     def _apply(self, cmd: Command) -> str:
         if self._token is None or cmd.session_token != self._token:
             return "invalid session token"
-        # a move delayed by an outage (TCP retransmits it once the link is back) must not run late; stop is always safe
+        # a move delayed by an outage (TCP retransmits) should not run. stopping is safe.
         if cmd.command != "stop" and time.time_ns() - cmd.ts_ns > config.MAX_COMMAND_AGE_S * 1e9:
             return "stale command"
         if cmd.command == "stop":

@@ -62,9 +62,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Cloud-side Player for one robot session")
     p.add_argument("--robot-id", required=True)
     p.add_argument("--listen-host", default="0.0.0.0")
-    p.add_argument("--listen-port", type=int, default=0)
     p.add_argument("--advertise-host", required=True)
-    p.add_argument("--warn-threshold", type=float, default=config.WARN_THRESHOLD)
     p.add_argument("--user-join-timeout", type=float, default=config.USER_JOIN_TIMEOUT_S)
     return p.parse_args(argv)
 
@@ -77,12 +75,12 @@ def main(argv: list[str] | None = None) -> int:
 
     ps = ZenohPubSub()
     try:
-        port = ps.start(f"tcp/{args.listen_host}:{args.listen_port}", [])
+        port = ps.start(f"tcp/{args.listen_host}:0", [])
     except Exception:
         log.exception("failed to start pub/sub node")
         return 1
 
-    player = Player(ps, args.robot_id, args.warn_threshold)
+    player = Player(ps, args.robot_id, config.WARN_THRESHOLD)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda signum, _: player.stop(signal.Signals(signum).name))
 

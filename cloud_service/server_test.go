@@ -13,17 +13,26 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
 
 const (
 	testMeshReadyTimeout = 300 * time.Millisecond
+	testTTL              = time.Hour // long, so leases never expire mid-test
 	testStreamTimeout    = 10 * time.Second
 	directiveWait        = 2 * time.Second
 	fakePlayerEP         = "tcp/player:1"
 	fakeRobotEP          = "tcp/robot:2"
 )
+
+const testUser = "u1"
+
+// as attaches the mock bearer token, which is the caller's own id.
+func as(id string) context.Context {
+	return metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+id)
+}
 
 type fakePlayers struct {
 	mu       sync.Mutex
@@ -58,9 +67,8 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	players := &fakePlayers{}
-	srv := NewServer(NewRegistry(time.Hour, time.Now), players, ServerConfig{
+	srv := NewServer(NewRegistry(testTTL, time.Now), players, MockAuth{}, ServerConfig{
 		HeartbeatInterval: HeartbeatInterval,
-		HeartbeatTTL:      HeartbeatTTL,
 		MeshReadyTimeout:  testMeshReadyTimeout,
 	})
 	lis := bufconn.Listen(1 << 20)
@@ -87,7 +95,7 @@ type fakeRobot struct {
 
 func (h *harness) connectRobot(t *testing.T, robotID, instanceID string, autoAck bool) (*fakeRobot, *controlv1.RegisterRobotAck) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), testStreamTimeout)
+	ctx, cancel := context.WithTimeout(as(robotID), testStreamTimeout)
 	t.Cleanup(cancel)
 	stream, err := h.client.RobotStream(ctx)
 	mustNil(t, err)
@@ -127,7 +135,7 @@ func (r *fakeRobot) next(t *testing.T) *controlv1.CloudDirective {
 
 func (h *harness) status(t *testing.T, robotID string) controlv1.RobotStatus {
 	t.Helper()
-	resp, err := h.client.ListRobots(context.Background(), &controlv1.ListRobotsRequest{})
+	resp, err := h.client.ListRobots(as(testUser), &controlv1.ListRobotsRequest{})
 	mustNil(t, err)
 	for _, info := range resp.Robots {
 		if info.RobotId == robotID {
@@ -139,7 +147,7 @@ func (h *harness) status(t *testing.T, robotID string) controlv1.RobotStatus {
 }
 
 func (h *harness) connect(robotID string) (*controlv1.ConnectToRobotResponse, error) {
-	return h.client.ConnectToRobot(context.Background(), &controlv1.ConnectToRobotRequest{RobotId: robotID, UserId: "u1"})
+	return h.client.ConnectToRobot(as(testUser), &controlv1.ConnectToRobotRequest{RobotId: robotID})
 }
 
 func wantCode(t *testing.T, err error, code codes.Code) {
@@ -163,7 +171,7 @@ func waitFor(t *testing.T, cond func() bool) {
 func TestRegisterAndList(t *testing.T) {
 	h := newHarness(t)
 	_, ack := h.connectRobot(t, "r1", "a", false)
-	if !ack.Accepted || ack.HeartbeatIntervalMs != HeartbeatInterval.Milliseconds() || ack.HeartbeatTtlMs != HeartbeatTTL.Milliseconds() || ack.SessionId != "" {
+	if !ack.Accepted || ack.HeartbeatIntervalMs != HeartbeatInterval.Milliseconds() || ack.HeartbeatTtlMs != testTTL.Milliseconds() || ack.SessionId != "" {
 		t.Fatalf("ack %+v", ack)
 	}
 	if got := h.status(t, "r1"); got != controlv1.RobotStatus_ROBOT_STATUS_ONLINE {
@@ -196,11 +204,11 @@ func TestConnectAndDisconnect(t *testing.T) {
 	}
 
 	bad := &controlv1.DisconnectRequest{RobotId: "r1", SessionId: resp.SessionId, SessionToken: "wrong"}
-	_, err = h.client.DisconnectFromRobot(context.Background(), bad)
+	_, err = h.client.DisconnectFromRobot(as(testUser), bad)
 	wantCode(t, err, codes.PermissionDenied)
 
 	good := &controlv1.DisconnectRequest{RobotId: "r1", SessionId: resp.SessionId, SessionToken: resp.SessionToken}
-	_, err = h.client.DisconnectFromRobot(context.Background(), good)
+	_, err = h.client.DisconnectFromRobot(as(testUser), good)
 	mustNil(t, err)
 	if stop := robot.next(t).GetStopMesh(); stop.GetSessionId() != resp.SessionId {
 		t.Fatalf("stop %+v", stop)
@@ -292,4 +300,17 @@ func TestRobotBlipKeepsSession(t *testing.T) {
 	if !ack.Accepted || ack.SessionId != resp.SessionId || h.players.wasStopped(resp.SessionId) || h.status(t, "r1") != controlv1.RobotStatus_ROBOT_STATUS_IN_SESSION {
 		t.Fatal("blip within the lease ended the session")
 	}
+}
+
+func TestAuth(t *testing.T) {
+	h := newHarness(t)
+	_, err := h.client.ListRobots(context.Background(), &controlv1.ListRobotsRequest{})
+	wantCode(t, err, codes.Unauthenticated)
+
+	stream, err := h.client.RobotStream(as("r2"))
+	mustNil(t, err)
+	reg := &controlv1.RegisterRobotRequest{RobotId: "r1", InstanceId: "a"}
+	mustNil(t, stream.Send(&controlv1.RobotEvent{Event: &controlv1.RobotEvent_Register{Register: reg}}))
+	_, err = stream.Recv()
+	wantCode(t, err, codes.PermissionDenied)
 }
