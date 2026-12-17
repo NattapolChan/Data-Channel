@@ -31,7 +31,18 @@ docker compose up --build cloud robot
 docker compose run --rm user
 ```
 
-Example of the commands in CLI:
+User CLI commands:
+| Command | Description |
+|---|---|
+| `list` |  Robots in the Cloud registry: `ONLINE`, `CONNECTING`, `IN_SESSION` or `OFFLINE`, with the last heartbeat |
+| `connect <robot_id>` | Starts a session: the Cloud spawns a Player, then the User joins the robot and the Player |
+| `forward\|backward\|left\|right [speed]` | Send command to the robot. Robot replies with a `command_ack` or `command_rejected` status |
+| `stop` | Stop the robots |
+| `send <text>` | Mock text send to the Player and the robot on the `status` topic |
+| `peers` | Zenoh ids this node links to directly. |
+| `disconnect` | Ends the session. Player stops and the robot disconnect from the triangle |
+| `quit` | Disconnects then exits |
+
 ```text
 > list
 r1      ONLINE  last heartbeat 0.4s ago
@@ -44,10 +55,19 @@ connected to r1 (session 3f2a...)
 > quit
 ```
 
-Every node logs out the msg it receives:
+Command results go to stdout; every message a node receives is logged to stderr as JSON, e.g.
 ```text
-# E.g.,
 recv robot/r1/command {"command": "forward", "speed": 0.5, "session_token": "...", "ts_ns": "..."}
+```
+
+To type commands without the log stream in the way, send stderr to a file and follow it in another terminal:
+```bash
+# launch terminal to type in command with:
+python3 -m user.cli --user-id alice 2> user.log
+# or in docker:
+docker compose run --rm -T user 2> user.log
+# Then in another terminal check player communication log from
+tail -f user.log
 ```
 
 ## Running each part separately (no Docker)
@@ -69,7 +89,7 @@ python3 -m robot.agent --robot-id r1 --cloud 127.0.0.1:50051 --advertise-host 12
 python3 -m user.cli --user-id alice --cloud 127.0.0.1:50051
 ```
 
-`--advertise-host` also supports process on different machine than where robot/user are at.
+`--advertise-host` is the address other nodes dial to reach this one. To run on separate machines, set it to each machine's reachable IP.
 
 ## Tests
 
@@ -112,6 +132,6 @@ python3 -m bench.control_load --robots 1000,5000,10000
 
 ## Assumptions
 
-- One one user can connect to a given robot at a time, and form the triangle mesh session with Player (spawned from cloud). We do not support multiple read-only Player viewers for now.
+- Only one user can connect to a given robot at a time, forming the triangle with a Player spawned by the Cloud. Multiple read-only viewers are not supported yet.
 - Player process should exist only with active sessions so it is not leaking. A Player is spawned when a User connects to an `ONLINE` robot, and ends automatically when the User disconnects, the User's Zenoh liveliness drops, or the Robot went `OFFLINE`.
-- Multi-host deployments assume clocks are already synced via NTP. Heartbeat leases and liveliness timeouts use local timers, but message timestamps (`ts_ns`) and rejecting stale commands require cross machine timers.
+- Multi-host deployments assume clocks are already synced via NTP. Heartbeat leases and liveliness timeouts use local timers, but message timestamps (`ts_ns`), and rejecting stale commands, compare clocks across machines.
