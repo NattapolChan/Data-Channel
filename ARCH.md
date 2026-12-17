@@ -11,16 +11,16 @@
 Real-time, 3-node peer-to-peer data channel connecting a **Robot** (edge simulated), a **Player** (dynamically spawned cloud worker), and a **User** (remote operator CLI/dashboard). A **Cloud Service** acts as the Control Plane to register robots, track health, and orchestrate the connection.
 
 ```bash
-          Control Plane (gRPC)
-   Robot <---> Cloud Service <---> User
-                    | (spawns)
-                    v
-              Player (Cloud)
-                 /     \
-       Data     /   ^   \     Data
-      (PubSub) / <Zenoh> \   (PubSub)
-              /     v     \
-           Robot <------> User
+            gRPC (control plane)              gRPC (control plane)
+   Robot ───────────────────────> Go Cloud <─────────────────────── User
+   RobotStream                       │        ListRobots / ConnectToRobot / DisconnectFromRobot
+   w/ Bearer <robot_id>              │                   w/ Bearer <user_id>
+                                     │ stdio: spawn
+                                     v 
+                                  Player
+   Robot <───────── Zenoh ─────────> Player <───────── Zenoh ─────────> User
+          <────────────────────────── Zenoh ──────────────────────────>
+                          (data-pane triangle, protected by session token)
 ```
 
 ## Control Plane vs. Data Plane
