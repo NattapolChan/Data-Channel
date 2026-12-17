@@ -1,9 +1,6 @@
 x-node: &node
   init: true          # PID 1 forwards SIGTERM and reaps children
   cap_add: [NET_ADMIN] # tc netem inside the container (scripts/netem.sh)
-  mem_limit: 256m
-  cpus: 0.5
-  pids_limit: 64
 
 services:
   cloud:

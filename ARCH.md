@@ -15,8 +15,8 @@ Real-time, 3-node peer-to-peer data channel connecting a **Robot** (edge simulat
    Robot ───────────────────────> Go Cloud <─────────────────────── User
    RobotStream                       │        ListRobots / ConnectToRobot / DisconnectFromRobot
    w/ Bearer <robot_id>              │                   w/ Bearer <user_id>
-                                     │ stdio: spawn
-                                     v 
+                       spawn (process) │ ^ gRPC PlayerStream: register w/ spawn token,
+                                     v │   open stream = Player alive (both ways)
                                   Player
    Robot <───────── Zenoh ─────────> Player <───────── Zenoh ─────────> User
           <────────────────────────── Zenoh ──────────────────────────>
@@ -54,7 +54,7 @@ Acquiring new registry has to be atomic, KEY = UUID.
 
 ## Connection Sequence
 1. User -> Cloud: `ConnectToRobot(robot_id, user_id)`.
-2. Cloud: ONLINE -> CONNECTING  and spawns player process, waits for report of its bound `player_ep` (stdout/pipe).
+2. Cloud: ONLINE -> CONNECTING  and starts the Player, which registers its bound `player_ep` over `PlayerStream` (with a per-session spawn token, passed in env).
 3. Cloud -> Robot: `StartMeshDirective(session_id, session_token, player_ep)`.
 4. Robot: starts Zenoh node on port 0, notifies `player_ep`, sends `MeshReadyAck(session_id, success, robot_ep)`.
 5. Cloud: waits for `MeshReadyAck` with a bounded timeout (`MeshReadyTimeout`, 7s). On failure: kills Player, rolls Robot back to ONLINE, returns error to User. On success: IN_SESSION, returns `(session_id, session_token, player_ep, robot_ep)` to User.
@@ -77,9 +77,7 @@ Acquiring new registry has to be atomic, KEY = UUID.
 ## Future (If have time)
 - Check all `rg "NOTES: "`
 - Scaling: scales horizontally via Kubernetes Deployment + LoadBalancer backed by etcd. PlayerManager -> K8sPlayerManager that spawns ephemeral Player Pods/microVMs per session (make sure no changes to core orchestration logic).
-- Simulate dropped network
-- Remote Players: if player runs in k8s pods, have to change python -> subprocess from stdout and process to gRPC callback to the cloud (`ReportPlayerReady(session_id, player_ep)`) and liveness via heartbeat.
-- Player resource isolation: PlayerManager runs each Player in its own cgroup (v2: `memory.max`, `cpu.max`, `pids.max`.
+- Multiple node Players + cloud server. Scale up in K8s. Traingle mesh design might now work there.
 - Multiple Users per Robot: one operator holding the token plus read-only viewers.
 - Caching of robot states: Cache latest status and sensor payloads so newly connected Users see immediate state without waiting for the next subsequent data.
 - Large Payloads / Video: Decouple onto WebRTC/RTP and allow packet drop.

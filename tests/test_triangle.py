@@ -11,8 +11,8 @@ RID = "tri-1"
 TOKEN = "t0k"
 
 
-def test_links_are_direct_and_first_command_is_not_lost(tmp_path):
-    proc, player_ep = spawn_player(RID, tmp_path / "player.log")
+def test_links_are_direct_and_first_command_is_not_lost(fake_cloud, tmp_path):
+    proc, player_ep = spawn_player(fake_cloud, RID, tmp_path / "player.log")
     robot_ps, user_ps = ZenohPubSub(), ZenohPubSub()
     try:
         robot = SimulatedRobot()

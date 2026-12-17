@@ -12,8 +12,8 @@ UNREACHABLE_EP = "tcp/127.0.0.1:1"
 
 
 @pytest.fixture
-def player_ep(tmp_path):
-    proc, endpoint = spawn_player(RID, tmp_path / "player.log")
+def player_ep(fake_cloud, tmp_path):
+    proc, endpoint = spawn_player(fake_cloud, RID, tmp_path / "player.log")
     yield endpoint
     stop_process(proc)
 

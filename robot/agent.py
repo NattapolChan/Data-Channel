@@ -18,13 +18,6 @@ from robot.session import RobotSession
 
 log = logging.getLogger("robot")
 
-CHANNEL_OPTIONS = [
-    ("grpc.keepalive_time_ms", config.GRPC_KEEPALIVE_TIME_MS),
-    ("grpc.keepalive_timeout_ms", config.GRPC_KEEPALIVE_TIMEOUT_MS),
-    ("grpc.keepalive_permit_without_calls", 1),
-    ("grpc.http2.max_pings_without_data", 0),
-]
-
 
 class Rejected(Exception):
     pass
@@ -77,7 +70,7 @@ class RobotAgent:
         if self._stopping.is_set():
             return
         done = threading.Event()
-        with grpc.insecure_channel(self._cloud_addr, options=CHANNEL_OPTIONS) as channel:
+        with grpc.insecure_channel(self._cloud_addr, options=config.GRPC_CHANNEL_OPTIONS) as channel:
             try:
                 stream = ControlServiceStub(channel).RobotStream(iter(outbox.get, None),
                                                                  metadata=auth.bearer(self._robot_id))
