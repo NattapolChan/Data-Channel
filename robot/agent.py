@@ -94,6 +94,10 @@ class RobotAgent:
         if not ack.accepted:
             raise Rejected(ack.error_message)
         self._cancel_watchdog()
+        with self._lock:
+            stale = self._mesh is not None and self._mesh[0] != ack.session_id
+        if stale:  # Message from another session that already stopped
+            self._end_mesh("cloud no longer holds this session")
         self._ttl_s = ack.heartbeat_ttl_ms / 1000
         interval_s = ack.heartbeat_interval_ms / 1000
         threading.Thread(target=self._heartbeat, args=(outbox, done, interval_s), daemon=True).start()

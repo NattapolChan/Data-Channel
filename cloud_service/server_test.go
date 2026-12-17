@@ -163,7 +163,7 @@ func waitFor(t *testing.T, cond func() bool) {
 func TestRegisterAndList(t *testing.T) {
 	h := newHarness(t)
 	_, ack := h.connectRobot(t, "r1", "a", false)
-	if !ack.Accepted || ack.HeartbeatIntervalMs != HeartbeatInterval.Milliseconds() || ack.HeartbeatTtlMs != HeartbeatTTL.Milliseconds() {
+	if !ack.Accepted || ack.HeartbeatIntervalMs != HeartbeatInterval.Milliseconds() || ack.HeartbeatTtlMs != HeartbeatTTL.Milliseconds() || ack.SessionId != "" {
 		t.Fatalf("ack %+v", ack)
 	}
 	if got := h.status(t, "r1"); got != controlv1.RobotStatus_ROBOT_STATUS_ONLINE {
@@ -289,7 +289,7 @@ func TestRobotBlipKeepsSession(t *testing.T) {
 	wantCode(t, err, codes.FailedPrecondition)
 
 	_, ack := h.connectRobot(t, "r1", "a", true)
-	if !ack.Accepted || h.players.wasStopped(resp.SessionId) || h.status(t, "r1") != controlv1.RobotStatus_ROBOT_STATUS_IN_SESSION {
+	if !ack.Accepted || ack.SessionId != resp.SessionId || h.players.wasStopped(resp.SessionId) || h.status(t, "r1") != controlv1.RobotStatus_ROBOT_STATUS_IN_SESSION {
 		t.Fatal("blip within the lease ended the session")
 	}
 }

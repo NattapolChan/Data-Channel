@@ -66,7 +66,8 @@ Acquiring new registry has to be atomic, KEY = UUID.
 ## Failure Handling
 - Cloud side heartbeat check: when the lease (`interval * 3`, interval sent in `RegisterRobotAck`) expires, the cloud marks the robot `OFFLINE` and destroys the player. User sees the player liveliness token drop, which is its signal that the session is over.
 - Robot Watchdog: the robot reconnects with the same `instance_id`. If it has not reached the cloud for the same TTL, it executes `robot.stop()` and destroys its local comms. Both sides use one TTL, so they agree on when the session is offline.
-- User declares a Zenoh liveliness token. If it drops, the Robot executes robot.stop() and the Player exits; PlayerManager sees the exit and moves the Robot `IN_SESSION` -> `ONLINE`.
+- User declares a Zenoh liveliness token. If it drops, the Robot executes `robot.stop()` but keeps the session, and the Player exits. PlayerManager sees the exit and moves the Robot `IN_SESSION` -> `ONLINE`. Cloud owns the registry / session states.
+- Reconnect: `RegisterRobotAck.session_id` is the session the cloud holds (single source of thruth).
 - Publishers should not be blocked on slow subscribers. `sensor`/`processed` use Zenoh `CongestionControl.DROP`; `command` uses `BLOCK` + reliable. Subscriber callbacks never block (they run on Zenoh threads).
 
 ## Security

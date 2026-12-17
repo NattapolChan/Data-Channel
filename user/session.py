@@ -60,9 +60,11 @@ class UserSession:
                 alive_event.set()
             else:
                 alive_event.clear()
-                log.warning("%s left", role)
                 if role == "player":
+                    log.warning("session ended: the cloud stopped the player (run `list` for the robot's status)")
                     self.ended.set()
+                else:
+                    log.warning("%s left the mesh", role)
         return on_change
 
     def _decoder(self, msg_type: type[Proto]) -> Callable[[Message], None]:

@@ -60,6 +60,7 @@ message RegisterRobotAck {
   string error_message = 2;
   int64 heartbeat_interval_ms = 3;
   int64 heartbeat_ttl_ms = 4; // robot watchdog: stop after this long without the cloud
+  string session_id = 5;      // the session id the cloud holds
 }
 
 message StartMeshDirective {

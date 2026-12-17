@@ -2,6 +2,7 @@ import argparse
 import logging
 import signal
 import sys
+import threading
 import time
 from dataclasses import dataclass
 
@@ -33,30 +34,30 @@ class Cli:
         self._stub = stub
         self._user_id = user_id
         self._conn: Connection | None = None
+        self._lock = threading.Lock()  # the input loop and the session-end watcher both change _conn
 
     def handle(self, line: str) -> bool:
         verb, _, rest = line.strip().partition(" ")
-        if self._conn and self._conn.session.ended.is_set():
-            print("session ended by the cloud")
-            self._leave(notify_cloud=False)
         if verb == "quit":
             return False
-        try:
-            if verb == "list":
-                self._list()
-            elif self._conn:
-                self._session_command(verb, rest)
-            elif verb == "connect" and rest:
-                self._connect(rest)
-            elif verb:
-                print(IDLE_HELP)
-        except grpc.RpcError as e:
-            print(f"error: {e.code().name}: {e.details()}")
+        with self._lock:
+            try:
+                if verb == "list":
+                    self._list()
+                elif self._conn:
+                    self._session_command(verb, rest)
+                elif verb == "connect" and rest:
+                    self._connect(rest)
+                elif verb:
+                    print(IDLE_HELP)
+            except grpc.RpcError as e:
+                print(f"error: {e.code().name}: {e.details()}")
         return True
 
     def close(self) -> None:
-        if self._conn:
-            self._leave(notify_cloud=True)
+        with self._lock:
+            if self._conn:
+                self._leave(notify_cloud=True)
 
     def _session_command(self, verb: str, rest: str) -> None:
         session = self._conn.session
@@ -102,12 +103,24 @@ class Cli:
             print(f"error: {e}")
             return
         self._conn = Connection(robot_id, resp, ps, session)
+        threading.Thread(target=self._watch_end, args=(self._conn,), daemon=True).start()
         print(f"connected to {robot_id} (session {resp.session_id})")
         print(SESSION_HELP)
+
+    def _watch_end(self, conn: Connection) -> None:
+        # close the node as soon as the cloud ends the session: an open node keeps redialing
+        # the robot's old port, which a later session could reuse
+        conn.session.ended.wait()
+        with self._lock:
+            if self._conn is conn:
+                print("session ended by the cloud")
+                self._leave(notify_cloud=False)
+                print(IDLE_HELP)
 
     def _leave(self, notify_cloud: bool) -> None:
         conn, self._conn = self._conn, None
         conn.ps.close()
+        conn.session.ended.set()  # releases _watch_end after a user-initiated leave
         if notify_cloud:
             self._disconnect(conn.robot_id, conn.resp)
 

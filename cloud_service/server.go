@@ -78,6 +78,9 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 	log.Printf("robot %s registered (instance %s)", robotID, reg.InstanceId)
 
 	rs := &robotStream{instanceID: reg.InstanceId, stream: stream}
+	if err := rs.send(s.registerAck(s.registry.SessionID(robotID))); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	s.streams[robotID] = rs
 	s.mu.Unlock()
@@ -90,9 +93,6 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 		log.Printf("robot %s stream closed", robotID)
 	}()
 
-	if err := rs.send(s.registerAck()); err != nil {
-		return err
-	}
 	for {
 		ev, err := stream.Recv()
 		if errors.Is(err, io.EOF) { // clean shutdown
@@ -238,11 +238,12 @@ func (s *Server) deliverMeshReady(ack *controlv1.MeshReadyAck) {
 	}
 }
 
-func (s *Server) registerAck() *controlv1.CloudDirective {
+func (s *Server) registerAck(sessionID string) *controlv1.CloudDirective {
 	return &controlv1.CloudDirective{Directive: &controlv1.CloudDirective_RegisterAck{RegisterAck: &controlv1.RegisterRobotAck{
 		Accepted:            true,
 		HeartbeatIntervalMs: s.cfg.HeartbeatInterval.Milliseconds(),
 		HeartbeatTtlMs:      s.cfg.HeartbeatTTL.Milliseconds(),
+		SessionId:           sessionID,
 	}}}
 }
 

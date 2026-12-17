@@ -1,7 +1,6 @@
 #!/bin/bash
 # Cut the robot's network for <seconds> mid-session and print what each entity did.
 #   scripts/outage.sh 2.5
-# Runs its own compose project, so it does not touch a stack you already have up.
 set -u
 cd "$(dirname "$0")/.."
 export COMPOSE_PROJECT_NAME=outage

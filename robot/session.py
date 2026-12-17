@@ -2,7 +2,7 @@ import logging
 import threading
 import time
 
-from pkg import topics
+from pkg import config, topics
 from pkg.codec import MOVES, Command, SensorData, StatusEvent, to_json
 from pkg.pubsub import Delivery, Message, PubSub
 
@@ -14,7 +14,6 @@ class RobotSession:
         self._robot = robot
         self._robot_id = robot_id
         self._token: str | None = session_token
-        self._user_seen = False
         self._lock = threading.Lock()
 
     def start(self) -> None:
@@ -45,6 +44,9 @@ class RobotSession:
     def _apply(self, cmd: Command) -> str:
         if self._token is None or cmd.session_token != self._token:
             return "invalid session token"
+        # a move delayed by an outage (TCP retransmits it once the link is back) must not run late; stop is always safe
+        if cmd.command != "stop" and time.time_ns() - cmd.ts_ns > config.MAX_COMMAND_AGE_S * 1e9:
+            return "stale command"
         if cmd.command == "stop":
             self._robot.stop()
         elif cmd.command in MOVES:
@@ -58,11 +60,11 @@ class RobotSession:
         log.info("recv %s %s", msg.topic, to_json(StatusEvent.FromString(msg.payload)))
 
     def _on_user_liveliness(self, alive: bool) -> None:
-        if alive:
-            self._user_seen = True
-        elif self._user_seen:
-            log.warning("user left, stopping robot")
-            self.end()
+        # The cloud owns the session's lifetime
+        if not alive:
+            log.warning("lost the user, stopping robot")
+            with self._lock:
+                self._robot.stop()
 
     def _publish_status(self, event_type: str, detail: str) -> None:
         event = StatusEvent(source="robot", type=event_type, detail=detail, ts_ns=time.time_ns())

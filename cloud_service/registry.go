@@ -153,6 +153,16 @@ func (r *Registry) EndSession(robotID, sessionID string) error {
 	return nil
 }
 
+// SessionID is the robot's CONNECTING or IN_SESSION session, or "" if it has none.
+func (r *Registry) SessionID(robotID string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if rb, ok := r.robots[robotID]; ok {
+		return rb.session.ID
+	}
+	return ""
+}
+
 func (r *Registry) CheckToken(robotID, sessionID, token string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
