@@ -20,7 +20,7 @@ Real-time, 3-node peer-to-peer data channel connecting a **Robot** (edge simulat
                                   Player
    Robot <───────── Zenoh ─────────> Player <───────── Zenoh ─────────> User
           <────────────────────────── Zenoh ──────────────────────────>
-                          (data-pane triangle, protected by session token)
+                          (data-plane triangle, protected by session token)
 ```
 
 ## Control Plane vs. Data Plane
@@ -36,7 +36,7 @@ Acquiring new registry has to be atomic, KEY = UUID.
   [OFFLINE] ──────────────────────────────────> [ONLINE]
       ^                                           │   ^
       │ clean close /                             │   │ MeshReady timeout /
-      │ heartbeat timeout                         │   │ spawn fail
+      │ heartbeat timeout                         │   │ Player start/register fail
       │                                ConnectTo  │   │
       │                                  Robot    v   │
        ────────────────────────────────────── [CONNECTING] 
@@ -53,7 +53,7 @@ Acquiring new registry has to be atomic, KEY = UUID.
 - `CONNECTING` exists so no lock is held while waiting: `BeginConnect` claims the robot atomically (ONLINE -> CONNECTING) and releases the registry lock, then the Cloud spawns the Player and waits for `MeshReadyAck`. A concurrent `ConnectToRobot` sees `CONNECTING` and fails fast with `FAILED_PRECONDITION`.
 
 ## Connection Sequence
-1. User -> Cloud: `ConnectToRobot(robot_id, user_id)`.
+1. User -> Cloud: `ConnectToRobot(robot_id)`, identified by its bearer token.
 2. Cloud: ONLINE -> CONNECTING  and starts the Player, which registers its bound `player_ep` over `PlayerStream` (with a per-session spawn token, passed in env).
 3. Cloud -> Robot: `StartMeshDirective(session_id, session_token, player_ep)`.
 4. Robot: starts Zenoh node on port 0, notifies `player_ep`, sends `MeshReadyAck(session_id, success, robot_ep)`.
@@ -66,7 +66,7 @@ Acquiring new registry has to be atomic, KEY = UUID.
 ## Failure Handling
 - Cloud side heartbeat check: when the lease (`interval * 3`, interval sent in `RegisterRobotAck`) expires, the cloud marks the robot `OFFLINE` and destroys the player. User sees the player liveliness token drop, which is its signal that the session is over.
 - Robot Watchdog: the robot reconnects with the same `instance_id`. If it has not reached the cloud for the same TTL, it executes `robot.stop()` and destroys its local comms. Both sides use one TTL, so they agree on when the session is offline.
-- User declares a Zenoh liveliness token. If it drops, the Robot executes `robot.stop()` but keeps the session, and the Player exits. PlayerManager sees the exit and moves the Robot `IN_SESSION` -> `ONLINE`. Cloud owns the registry / session states.
+- User declares a Zenoh liveliness token. If it drops, the Robot executes `robot.stop()` but keeps the session, and the Player exits. Its `PlayerStream` ends, and the Cloud moves the Robot `IN_SESSION` -> `ONLINE`. Cloud owns the registry / session states.
 - Reconnect: `RegisterRobotAck.session_id` is the session the cloud holds (single source of thruth).
 - Publishers should not be blocked on slow subscribers. `sensor`/`processed` use Zenoh `CongestionControl.DROP`; `command` uses `BLOCK` + reliable. Subscriber callbacks never block (they run on Zenoh threads).
 
