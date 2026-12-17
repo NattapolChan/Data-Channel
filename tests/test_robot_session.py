@@ -49,16 +49,20 @@ def test_rejected_command_does_not_move_robot(mesh, command, token, error):
     assert (statuses[-1].type, statuses[-1].detail) == ("command_rejected", error)
 
 
-def test_user_leaving_stops_robot_and_rejects_later_commands(mesh):
-    robot, _, user_ps, statuses = mesh
+def test_user_loss_stops_robot_but_only_end_closes_the_session(mesh):
+    robot, session, user_ps, _ = mesh
     user_ps.declare_liveliness(topics.alive(RID, "user"))
     send(user_ps, "forward")
     user_ps.close()
     assert robot.motors == (0.0, 0.0)
 
-    late_user = InMemoryPubSub(user_ps._bus, "late")
-    late_user.start("", [])
-    send(late_user, "forward")
+    back = InMemoryPubSub(user_ps._bus, "user-back")
+    back.start("", [])
+    send(back, "forward")
+    assert robot.motors == (1.0, 1.0), "a blip must not end the session"
+
+    session.end()
+    send(back, "forward", speed=0.5)
     assert robot.motors == (0.0, 0.0)
 
 

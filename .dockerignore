@@ -1,0 +1,10 @@
+.git
+.claude
+.venv
+.pytest_cache
+**/__pycache__
+bin
+gen
+**/*_pb2.py
+**/*_pb2.pyi
+**/*_pb2_grpc.py

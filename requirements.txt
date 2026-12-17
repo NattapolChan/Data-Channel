@@ -1,5 +1,6 @@
 eclipse-zenoh==1.10.2
 protobuf>=7.35.1
+grpcio==1.86.1
 grpcio-tools==1.86.1
 pytest
 pytest-timeout

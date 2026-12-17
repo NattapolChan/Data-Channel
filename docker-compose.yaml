@@ -1,0 +1,24 @@
+x-node: &node
+  init: true          # PID 1 forwards SIGTERM and reaps children
+  cap_add: [NET_ADMIN] # tc netem inside the container (scripts/netem.sh)
+
+services:
+  cloud:
+    <<: *node
+    build: {context: ., target: cloud}
+    command: ["--listen", ":50051", "--advertise-host", "cloud"]
+
+  robot:
+    <<: *node
+    build: {context: ., target: python}
+    command: ["python", "-m", "robot.agent", "--robot-id", "r1", "--cloud", "cloud:50051", "--advertise-host", "robot"]
+    depends_on: [cloud]
+
+  user:
+    <<: *node
+    build: {context: ., target: python}
+    command: ["python", "-m", "user.cli", "--cloud", "cloud:50051"]
+    stdin_open: true
+    tty: true
+    depends_on: [cloud]
+    profiles: [cli] # interactive: docker compose run --rm user
