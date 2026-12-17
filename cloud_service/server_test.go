@@ -20,6 +20,7 @@ import (
 
 const (
 	testMeshReadyTimeout = 300 * time.Millisecond
+	testPlayerTimeout    = 300 * time.Millisecond
 	testTTL              = time.Hour // long, so leases never expire mid-test
 	testStreamTimeout    = 10 * time.Second
 	directiveWait        = 2 * time.Second
@@ -35,21 +36,49 @@ func as(id string) context.Context {
 }
 
 type fakePlayers struct {
+	client   controlv1.ControlServiceClient
 	mu       sync.Mutex
-	spawnErr error
+	startErr error
+	silent   bool
 	stopped  []string
+	kill     map[string]context.CancelFunc
 }
 
-func (f *fakePlayers) Spawn(_ context.Context, _, _ string) (string, error) {
+func (f *fakePlayers) Start(_, sessionID, spawnToken string) (<-chan struct{}, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return fakePlayerEP, f.spawnErr
+	if f.startErr != nil {
+		return nil, f.startErr
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	f.kill[sessionID] = cancel
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		if f.silent {
+			<-ctx.Done()
+			return
+		}
+		stream, err := f.client.PlayerStream(ctx)
+		if err != nil {
+			return
+		}
+		reg := &controlv1.RegisterPlayerRequest{SessionId: sessionID, SpawnToken: spawnToken, PlayerEndpoint: fakePlayerEP}
+		if stream.Send(reg) == nil {
+			_, _ = stream.Recv()
+		}
+		<-ctx.Done()
+	}()
+	return exited, nil
 }
 
 func (f *fakePlayers) Stop(sessionID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stopped = append(f.stopped, sessionID)
+	if kill := f.kill[sessionID]; kill != nil {
+		kill()
+	}
 }
 
 func (f *fakePlayers) wasStopped(sessionID string) bool {
@@ -66,10 +95,11 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	players := &fakePlayers{}
+	players := &fakePlayers{kill: map[string]context.CancelFunc{}}
 	srv := NewServer(NewRegistry(testTTL, time.Now), players, MockAuth{}, ServerConfig{
-		HeartbeatInterval: HeartbeatInterval,
-		MeshReadyTimeout:  testMeshReadyTimeout,
+		HeartbeatInterval:  HeartbeatInterval,
+		PlayerReadyTimeout: testPlayerTimeout,
+		MeshReadyTimeout:   testMeshReadyTimeout,
 	})
 	lis := bufconn.Listen(1 << 20)
 	gs := grpc.NewServer()
@@ -83,7 +113,15 @@ func newHarness(t *testing.T) *harness {
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	mustNil(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	return &harness{srv: srv, client: controlv1.NewControlServiceClient(conn), players: players}
+	players.client = controlv1.NewControlServiceClient(conn)
+	t.Cleanup(func() {
+		players.mu.Lock()
+		defer players.mu.Unlock()
+		for _, kill := range players.kill {
+			kill()
+		}
+	})
+	return &harness{srv: srv, client: players.client, players: players}
 }
 
 type fakeRobot struct {
@@ -230,9 +268,9 @@ func TestConnectErrors(t *testing.T) {
 	wantCode(t, err, codes.FailedPrecondition)
 }
 
-func TestSpawnFailureRollsBack(t *testing.T) {
+func TestPlayerStartFailureRollsBack(t *testing.T) {
 	h := newHarness(t)
-	h.players.spawnErr = errors.New("oom")
+	h.players.startErr = errors.New("oom")
 	h.connectRobot(t, "r1", "a", true)
 
 	_, err := h.connect("r1")
@@ -240,6 +278,27 @@ func TestSpawnFailureRollsBack(t *testing.T) {
 	if got := h.status(t, "r1"); got != controlv1.RobotStatus_ROBOT_STATUS_ONLINE {
 		t.Fatalf("status %v", got)
 	}
+}
+
+func TestPlayerNeverRegistersRollsBack(t *testing.T) {
+	h := newHarness(t)
+	h.players.silent = true
+	h.connectRobot(t, "r1", "a", true)
+
+	_, err := h.connect("r1")
+	wantCode(t, err, codes.DeadlineExceeded)
+	if got := h.status(t, "r1"); got != controlv1.RobotStatus_ROBOT_STATUS_ONLINE {
+		t.Fatalf("status %v", got)
+	}
+}
+
+func TestPlayerStreamRejectsUnknownSession(t *testing.T) {
+	h := newHarness(t)
+	stream, err := h.client.PlayerStream(context.Background())
+	mustNil(t, err)
+	mustNil(t, stream.Send(&controlv1.RegisterPlayerRequest{SessionId: "s1", SpawnToken: "guess"}))
+	_, err = stream.Recv()
+	wantCode(t, err, codes.PermissionDenied)
 }
 
 func TestMeshReadyTimeoutRollsBack(t *testing.T) {
@@ -264,7 +323,7 @@ func TestPlayerExitEndsSession(t *testing.T) {
 	mustNil(t, err)
 	robot.next(t) // StartMesh
 
-	h.srv.HandlePlayerExit("r1", resp.SessionId, nil)
+	h.players.Stop(resp.SessionId)
 	if robot.next(t).GetStopMesh() == nil {
 		t.Fatal("robot not told to stop mesh")
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"os/signal"
@@ -24,26 +25,22 @@ func main() {
 	flag.Parse()
 
 	registry := cs.NewRegistry(cs.HeartbeatTTL, time.Now)
-	var srv *cs.Server
-	players := cs.NewPlayerManager(cs.PlayerManagerConfig{
-		Command:       []string{*python, "-m", "cloud_service.player"},
-		Dir:           *playerDir,
-		AdvertiseHost: *advertiseHost,
-		ReadyTimeout:  cs.PlayerReadyTimeout,
-		StopTimeout:   cs.PlayerStopTimeout,
-		OnExit: func(robotID, sessionID string, err error) {
-			srv.HandlePlayerExit(robotID, sessionID, err)
-		},
-	})
-	srv = cs.NewServer(registry, players, cs.MockAuth{}, cs.ServerConfig{
-		HeartbeatInterval: cs.HeartbeatInterval,
-		MeshReadyTimeout:  cs.MeshReadyTimeout,
-	})
-
 	lis, err := net.Listen("tcp", *listen)
 	if err != nil {
 		log.Fatalf("listen: %v", err)
 	}
+	players := cs.NewPlayerManager(cs.PlayerManagerConfig{
+		Command:       []string{*python, "-m", "cloud_service.player"},
+		Dir:           *playerDir,
+		CloudAddr:     fmt.Sprintf("127.0.0.1:%d", lis.Addr().(*net.TCPAddr).Port), // local subprocesses
+		AdvertiseHost: *advertiseHost,
+		StopTimeout:   cs.PlayerStopTimeout,
+	})
+	srv := cs.NewServer(registry, players, cs.MockAuth{}, cs.ServerConfig{
+		HeartbeatInterval:  cs.HeartbeatInterval,
+		PlayerReadyTimeout: cs.PlayerReadyTimeout,
+		MeshReadyTimeout:   cs.MeshReadyTimeout,
+	})
 	gs := grpc.NewServer(
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: cs.KeepaliveTime, Timeout: cs.KeepaliveTimeout}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: cs.KeepaliveMinTime, PermitWithoutStream: true}),

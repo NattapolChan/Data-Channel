@@ -2,6 +2,7 @@ package cloudservice
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"io"
 	"log"
@@ -13,15 +14,15 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// One player per session: PlayerManager
 type Players interface {
-	Spawn(ctx context.Context, robotID, sessionID string) (endpoint string, err error)
+	Start(robotID, sessionID, spawnToken string) (exited <-chan struct{}, err error)
 	Stop(sessionID string)
 }
 
 type ServerConfig struct {
-	HeartbeatInterval time.Duration
-	MeshReadyTimeout  time.Duration
+	HeartbeatInterval  time.Duration
+	PlayerReadyTimeout time.Duration
+	MeshReadyTimeout   time.Duration
 }
 
 type Server struct {
@@ -34,6 +35,13 @@ type Server struct {
 	mu      sync.Mutex
 	streams map[string]*robotStream                 // robotID IN_SESSION
 	pending map[string]chan *controlv1.MeshReadyAck // sessionID CONNECTING
+	spawned map[string]*spawnedPlayer               // sessionID -> player not yet registered
+}
+
+type spawnedPlayer struct {
+	robotID    string
+	token      string
+	registered chan string // player's endpoint
 }
 
 type robotStream struct {
@@ -56,6 +64,7 @@ func NewServer(registry *Registry, players Players, auth Authenticator, cfg Serv
 		cfg:      cfg,
 		streams:  map[string]*robotStream{},
 		pending:  map[string]chan *controlv1.MeshReadyAck{},
+		spawned:  map[string]*spawnedPlayer{},
 	}
 }
 
@@ -169,9 +178,9 @@ func (s *Server) ConnectToRobot(ctx context.Context, req *controlv1.ConnectToRob
 		return nil, status.Error(codes.Unavailable, "robot has no control stream")
 	}
 
-	playerEP, err := s.players.Spawn(ctx, robotID, sess.ID)
+	playerEP, err := s.startPlayer(ctx, robotID, sess.ID)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "spawn player: %v", err)
+		return nil, err
 	}
 
 	start := &controlv1.StartMeshDirective{
@@ -207,6 +216,63 @@ func (s *Server) ConnectToRobot(ctx context.Context, req *controlv1.ConnectToRob
 	}, nil
 }
 
+func (s *Server) startPlayer(ctx context.Context, robotID, sessionID string) (string, error) {
+	p := &spawnedPlayer{robotID: robotID, token: randomHex(), registered: make(chan string, 1)}
+	s.mu.Lock()
+	s.spawned[sessionID] = p
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.spawned, sessionID)
+		s.mu.Unlock()
+	}()
+
+	exited, err := s.players.Start(robotID, sessionID, p.token)
+	if err != nil {
+		return "", status.Errorf(codes.Internal, "start player: %v", err)
+	}
+	timer := time.NewTimer(s.cfg.PlayerReadyTimeout)
+	defer timer.Stop()
+	select {
+	case ep := <-p.registered:
+		return ep, nil
+	case <-exited:
+		return "", status.Error(codes.Internal, "player exited before registering")
+	case <-timer.C:
+		return "", status.Error(codes.DeadlineExceeded, "player did not register in time")
+	case <-ctx.Done():
+		return "", status.FromContextError(ctx.Err()).Err()
+	}
+}
+
+func (s *Server) PlayerStream(stream controlv1.ControlService_PlayerStreamServer) error {
+	reg, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	p := s.spawned[reg.SessionId]
+	s.mu.Unlock()
+	if p == nil || subtle.ConstantTimeCompare([]byte(p.token), []byte(reg.SpawnToken)) != 1 {
+		return status.Error(codes.PermissionDenied, "unknown session or wrong spawn token")
+	}
+	select {
+	case p.registered <- reg.PlayerEndpoint:
+	default:
+		return status.Error(codes.AlreadyExists, "player already registered")
+	}
+	if err := stream.Send(&controlv1.RegisterPlayerAck{}); err != nil {
+		return err
+	}
+	for {
+		if _, err := stream.Recv(); err != nil {
+			break
+		}
+	}
+	s.endSession(p.robotID, reg.SessionId, "player exited")
+	return nil
+}
+
 func (s *Server) DisconnectFromRobot(ctx context.Context, req *controlv1.DisconnectRequest) (*controlv1.DisconnectResponse, error) {
 	if _, err := identity(ctx, s.auth); err != nil {
 		return nil, err
@@ -216,11 +282,6 @@ func (s *Server) DisconnectFromRobot(ctx context.Context, req *controlv1.Disconn
 	}
 	s.endSession(req.RobotId, req.SessionId, "user disconnected")
 	return &controlv1.DisconnectResponse{Success: true}, nil
-}
-
-// HandlePlayerExit = PlayerManager on-exit
-func (s *Server) HandlePlayerExit(robotID, sessionID string, _ error) {
-	s.endSession(robotID, sessionID, "player exited")
 }
 
 // HandleExpired = callback for robots that fails liveliness sweep check

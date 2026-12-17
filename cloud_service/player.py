@@ -1,16 +1,24 @@
 import argparse
 import logging
+import os
+import queue
 import signal
 import sys
 import threading
 import time
 
+import grpc
+
 from pkg import config, topics
 from pkg.codec import ProcessedData, SensorData, StatusEvent, to_json
+from pkg.codec import control_pb2 as pb
+from pkg.codec.control_pb2_grpc import ControlServiceStub
 from pkg.pubsub import Delivery, Message, PubSub
 from pkg.pubsub.zenoh_impl import ZenohPubSub
 
 log = logging.getLogger("player")
+
+SPAWN_TOKEN_ENV = "PLAYER_SPAWN_TOKEN"
 
 
 def classify(state: float, warn_threshold: float) -> str:
@@ -61,6 +69,8 @@ class Player:
 def parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Cloud-side Player for one robot session")
     p.add_argument("--robot-id", required=True)
+    p.add_argument("--session-id", required=True)
+    p.add_argument("--cloud", required=True, help="address for PlayerStream")
     p.add_argument("--listen-host", default="0.0.0.0")
     p.add_argument("--advertise-host", required=True)
     p.add_argument("--user-join-timeout", type=float, default=config.USER_JOIN_TIMEOUT_S)
@@ -69,7 +79,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    # stdout is used for comm with PlayerManager
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                         format=f"%(asctime)s player[{args.robot_id}] %(message)s")
 
@@ -84,16 +93,38 @@ def main(argv: list[str] | None = None) -> int:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda signum, _: player.stop(signal.Signals(signum).name))
 
+    outbox: queue.Queue = queue.Queue()
+    outbox.put(pb.RegisterPlayerRequest(session_id=args.session_id, spawn_token=os.environ.get(SPAWN_TOKEN_ENV, ""),
+                                        player_endpoint=f"tcp/{args.advertise_host}:{port}"))
+    channel = grpc.insecure_channel(args.cloud, options=config.GRPC_CHANNEL_OPTIONS)
     try:
         player.start()
-        print(f"READY tcp/{args.advertise_host}:{port}", flush=True)
+        stream = ControlServiceStub(channel).PlayerStream(iter(outbox.get, None))
+        try:
+            next(stream)
+        except grpc.RpcError as e:
+            log.error("cloud rejected registration: %s", e.code().name)
+            return 1
+        threading.Thread(target=hold, args=(stream, player), daemon=True).start()
         if not player.done.wait(args.user_join_timeout) and not player.user_seen:
             player.stop("no user joined")
         player.done.wait()
         log.info("exiting: %s", player.exit_reason)
     finally:
+        outbox.put(None)
+        channel.close()
         ps.close()
     return 0
+
+
+def hold(stream, player: Player) -> None:
+    # forced to end when the cloud is gone
+    try:
+        for _ in stream:
+            pass
+    except grpc.RpcError:
+        pass
+    player.stop("lost the cloud")
 
 
 if __name__ == "__main__":

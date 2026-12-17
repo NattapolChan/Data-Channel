@@ -7,6 +7,7 @@ option go_package = "github.com/NattapolChan/GeneralRobotics-TakeHome/gen/go/con
 service ControlService {
   // Bidirectional stream: for registration, heartbeats, and mesh directives.
   rpc RobotStream(stream RobotEvent) returns (stream CloudDirective);
+  rpc PlayerStream(stream RegisterPlayerRequest) returns (stream RegisterPlayerAck);
 
   rpc ListRobots(ListRobotsRequest) returns (ListRobotsResponse);
   rpc ConnectToRobot(ConnectToRobotRequest) returns (ConnectToRobotResponse);
@@ -72,6 +73,15 @@ message StopMeshDirective {
   string session_id = 1;
   string reason = 2;
 }
+
+// Player <-> Cloud stream msg
+message RegisterPlayerRequest {
+  string session_id = 1;
+  string spawn_token = 2; // sent to the player during spawn
+  string player_endpoint = 3;
+}
+
+message RegisterPlayerAck {}
 
 // User <-> Cloud RPC Messages
 message ListRobotsRequest {}
