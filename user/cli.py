@@ -121,6 +121,7 @@ class Cli:
     def _leave(self) -> None:
         conn, self._conn = self._conn, None
         conn.session.ended.set()  # our own leave: releases _watch_end, and the Player dropping is expected
+        conn.session.send_command("stop")  # stop now: the RPC below can take RPC_TIMEOUT_S if the cloud hangs
         # tell the cloud before closing the node: closing first makes the Player exit and end the session itself
         self._disconnect(conn.robot_id, conn.resp)
         conn.ps.close()
