@@ -1,4 +1,5 @@
 USER_JOIN_TIMEOUT_S = 30.0
+ROBOT_LOSS_GRACE_S = 10.0  # Player ends the session if the robot's link stays down this long
 SENSOR_PERIOD_S = 1.0
 PLAYER_STATUS_PERIOD_S = 7.0
 MESH_CONNECT_TIMEOUT_S = 5.0
@@ -23,8 +24,3 @@ GRPC_CHANNEL_OPTIONS = [
     ("grpc.http2.max_pings_without_data", 0),
 ]
 
-# examples/terrain.py: state = TERRAIN_BASE + TERRAIN_AMPLITUDE * sin(x), warning above WARN_THRESHOLD
-TERRAIN_BASE = 25.5
-TERRAIN_AMPLITUDE = 10.0
-WARN_THRESHOLD = 30.0
-ROBOT_MAX_SPEED_MPS = 0.5  # track speed at motor value 1.0
