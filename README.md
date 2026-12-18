@@ -28,15 +28,18 @@ See [ARCH.md](ARCH.md) for the full design
 docker compose up --build cloud robot
 
 # 2. In another terminal: the interactive User CLI
-docker compose run --rm user
+docker compose run --rm user --user-id alice
 ```
+
+**Full demo:** [EXAMPLE.md](EXAMPLE.md) walks through five terminals (Cloud, Player, robot, operator, its log), with the output each shows. Without Docker and with no typing: `make cloud && scripts/demo.sh`.
+
+The robot and Player logic in `examples/terrain.py` is a stand-in (terrain height under a robot on a track, a threshold "model"); the system is the data channel around it.
 
 User CLI commands:
 | Command | Description |
 |---|---|
 | `list` |  Robots in the Cloud registry: `ONLINE`, `CONNECTING`, `IN_SESSION` or `OFFLINE`, with the last heartbeat |
 | `connect <robot_id>` | Starts a session as the controlling user: the Cloud spawns a Player, then the User joins the robot and the Player |
-| `watch <robot_id>` | Joins a robot's running session read-only: receives `sensor`, `processed` and `status`, cannot send commands |
 | `forward\|backward\|left\|right [speed]` | Send command to the robot, speed 0-1 (default 1). Robot replies with a `command_ack` or `command_rejected` status |
 | `stop` | Stop the robot |
 | `send <text>` | Mock text send to the Player and the robot on the `status` topic |
@@ -61,14 +64,9 @@ Command results go to stdout; every message a node receives is logged to stderr 
 recv robot/r1/command {"command": "forward", "speed": 0.5, "session_token": "...", "ts_ns": "..."}
 ```
 
-To type commands without the log stream in the way, send stderr to a file and follow it in another terminal:
+To type commands without the log stream in the way, send stderr to a file and `tail -f` it in another terminal (see [EXAMPLE.md](EXAMPLE.md)):
 ```bash
-# launch terminal to type in command with:
-python3 -m user.cli --user-id alice 2> user.log
-# or in docker:
-docker compose run --rm -T user 2> user.log
-# Then in another terminal check player communication log from
-tail -f user.log
+docker compose run --rm -T user --user-id alice 2> alice.log   # or: python3 -m user.cli --user-id alice 2> alice.log
 ```
 
 ## Running each part separately (no Docker)
@@ -103,7 +101,7 @@ make test-py     # all Python tests
 
 python3 -m pytest tests/unit          # robot and Player logic on an in-memory bus (no network)
 python3 -m pytest tests/integration   # real Zenoh triangle and a real Player process, with a fake cloud
-python3 -m pytest tests/e2e           # real Go cloud + robot + CLI processes: session, watcher, crashes
+python3 -m pytest tests/e2e           # real Go cloud + robot + CLI processes: full session, duplicate robot, user crash
 ```
 
 ## Failure and performance scripts
@@ -122,26 +120,24 @@ python3 -m bench.scale --sessions 5,10,25,50
 python3 -m bench.control_load --robots 1000,5000,10000
 ```
 
-Results and method: [docs/benchmark.md](docs/benchmark.md).
-
 ## Repository layout
 
 ```text
 .
 ├── cloud_service/   # Go control plane (gRPC server, registry, PlayerManager) + player.py process
-├── robot/           # robot simulator + edge process
+├── robot/           # robot edge process: control stream, session (token, stale check, deadman)
+├── examples/        # stand-in robot (JetBot-style API) and Player model; swap for real ones
 ├── user/            # operator CLI
 ├── pkg/             # shared logic: PubSub interface, config, auth
 ├── proto/           # control.proto (gRPC) and messages.proto (data plane)
 ├── scripts/
 ├── bench/
 ├── tests/           # unit/, integration/, e2e/ (Go tests sit next to the Go code)
-├── docs/            # benchmark results, detailed sequences and failure cases
 └── docker-compose.yaml
 ```
 
 ## Assumptions
 
-- One controlling user per robot at a time, only it can command the robot, and it forms the triangle with a Player spawned by the Cloud. Other users can `watch` the same session read-only. They can join the same topics, so every subscriber receives every message.
+- One user per robot at a time: only that user gets the `session_token`, so only it can command the robot, and it forms the triangle with a Player spawned by the Cloud. A second `connect` to the same robot is refused (`FAILED_PRECONDITION`).
 - Player process should exist only with active sessions so it is not leaking. A Player is spawned when a User connects to an `ONLINE` robot, and ends automatically when the User disconnects, the User's Zenoh liveliness drops, or the Robot went `OFFLINE`.
 - Multi-host deployments assume clocks are already synced via NTP. Heartbeat leases and liveliness timeouts use local timers, but message timestamps (`ts_ns`) and rejecting stale commands, have to compare with clocks across machines.

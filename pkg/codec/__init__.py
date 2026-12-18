@@ -7,4 +7,10 @@ MOVES = ("forward", "backward", "left", "right")
 
 
 def to_json(msg: Message) -> str:
-    return MessageToJson(msg, indent=None, preserving_proto_field_name=True)
+    if isinstance(msg, Command) and msg.session_token:
+        redacted = Command()
+        redacted.CopyFrom(msg)
+        redacted.session_token = "<redacted>"
+        msg = redacted
+    return MessageToJson(msg, indent=None, preserving_proto_field_name=True,
+                         always_print_fields_with_no_presence=True)  # show 0.0 instead of dropping it

@@ -82,7 +82,6 @@ Any failure during connection revert everything back and delete the session
 
 Why `PlayerStream` instead of just watching the child process: the Cloud does see a local Player exit, but the stream also carries the Player's endpoint, proves it is the Player this session spawned (spawn token), and lets the Player notice the Cloud dying and exit. Most importantly it works unchanged when Players run on other machines (Kubernetes Pods), where there is no child process to watch.
 
-**Watchers.** `WatchRobot(robot_id)` returns the running session's `player_ep` and `robot_ep`, but no `session_token`. A watcher joins the same topics, so every subscriber gets every message, but the robot rejects any command from it. It declares no `alive/user` token, so it coming or going never stops the robot or the Player, and it leaves when the Player's token drops.
 
 ## 5. Failure Handlings (some examples)
 | Cases | Detection | Recovery / Response / Protection |
@@ -98,31 +97,28 @@ Why `PlayerStream` instead of just watching the child process: the Cloud does se
 ## 6. Security
 - User + Robot Identity: every gRPC call carries `authorization: Bearer <token>`, checked by the Cloud `Authenticator`. `MockAuth` now use the token as the caller id (mocked), and a robot may only register as itself.
 - Session token: `ConnectToRobot` returns a random `session_token`. The robot rejects commands without it. It is redacted from logs.
-- Watchers get no token, but with no Zenoh access control a malicious watcher could subscribe to `command` and read it. Zenoh ACLs per session would close this.
 - Spawn token: each Player gets a one-time token by environment variable, so no one else can register as that session Player.
 - gRPC and Zenoh are in plaintext. Anyone on the network path can read or steal the session token. We need to add TLS to gRPC and Zenoh.
 
 ## 7. Deployment
 - Docker Compose on one bridge network. Players are child processes of the Cloud, so they share its container limits (`mem_limit 512m`, `cpus 1`, `pids_limit 4096`).
-- Each node binds port 0 and advertises `ADVERTISE_HOST:port`; the Cloud only relays endpoints.
 
 ## 8. Future
 - Scale out: one Kubernetes Pod per Player. Registry has to be in distributed KV storage.
 - Large payloads / video: Zenoh can carry it as encoded frames need a separate topics.
-- Last-value cache for `status`, so a watcher joining mid-session sees the current state at once.
 
 ## Message Spec
 | Topic | Publisher | Subscriber(s) | Payload (logged as JSON) |
 | :--- | :--- | :--- | :--- |
 | `robot/{id}/sensor` | Robot | Player, User | `SensorData {"state": 25.5, "ts_ns": ...}` |
 | `robot/{id}/command` | User | Robot | `Command {"command": "forward" or "stop", "speed": 0.5, "session_token": "...", "ts_ns": ...}` |
-| `robot/{id}/processed` | Player | User | `ProcessedData {"state": 25.5, "status": "normal" or "warning", "ts_ns": ...}` |
+| `robot/{id}/processed` | Player | User | `ProcessedData {"state": 30.7, "status": "normal" or "warning", "ts_ns": ...}` |
 | `robot/{id}/status` | Any | All | `StatusEvent {"source": ..., "type": ..., "detail": ..., "ts_ns": ...}`, types below. A node never receives its own messages (Zenoh `Locality.REMOTE`). |
 
 `status` events:
 | source | type | detail | When |
 |---|---|---|---|
 | robot | `command_ack` | command, e.g. `forward` | command accepted |
-| robot | `command_rejected` | reason: `invalid session token`, `stale command`, `unknown command 'x'` | command refused |
-| player | `ready` | | Player sees the User join |
+| robot | `command_rejected` | reason: `invalid session token`, `stale command`, `invalid speed x`, `unknown command 'x'` | command refused |
+| player | `stats` | `processed=42` | every 7s (`PLAYER_STATUS_PERIOD_S`) |
 | user | `data` | free text | CLI `send <text>` |

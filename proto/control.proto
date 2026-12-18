@@ -36,9 +36,7 @@ message RegisterRobotRequest {
   string instance_id = 2; // UUID per process start
 }
 
-message Heartbeat {
-  int64 timestamp_ns = 1;
-}
+message Heartbeat {}
 
 message MeshReadyAck {
   string session_id = 1;
@@ -55,9 +53,9 @@ message CloudDirective {
   }
 }
 
+// A rejected registration ends the stream with ALREADY_EXISTS instead of an ack.
 message RegisterRobotAck {
-  bool accepted = 1;
-  string error_message = 2;
+  reserved 1, 2;
   int64 heartbeat_interval_ms = 3;
   int64 heartbeat_ttl_ms = 4; // robot watchdog: stop after this long without the cloud
   string session_id = 5;      // the session id the cloud holds
@@ -113,6 +111,4 @@ message DisconnectRequest {
   string session_token = 3;
 }
 
-message DisconnectResponse {
-  bool success = 1;
-}
+message DisconnectResponse {}
