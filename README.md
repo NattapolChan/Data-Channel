@@ -141,5 +141,5 @@ python3 -m bench.control_load --robots 1000,5000,10000
 ## Assumptions
 
 - One user per robot at a time: only that user gets the `session_token`, so only it can command the robot, and it forms the triangle with a Player spawned by the Cloud. A second `connect` to the same robot is refused (`FAILED_PRECONDITION`).
-- Player process should exist only with active sessions so it is not leaking. A Player is spawned when a User connects to an `ONLINE` robot, and ends automatically when the User disconnects, the User's Zenoh liveliness drops, or the Robot went `OFFLINE`.
+- Player process should exist only with active sessions so it is not leaking. A Player is spawned when a User connects to an `ONLINE` robot, and ends automatically when the User disconnects, the User's Zenoh liveliness drops, the Player can't reach the Robot for `ROBOT_LOSS_GRACE_S`, or the Robot went `OFFLINE`.
 - Multi-host deployments assume clocks are already synced via NTP. Heartbeat leases and liveliness timeouts use local timers, but message timestamps (`ts_ns`) and rejecting stale commands, have to compare with clocks across machines.

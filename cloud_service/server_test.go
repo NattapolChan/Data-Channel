@@ -97,7 +97,7 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	players := &fakePlayers{kill: map[string]context.CancelFunc{}}
-	srv := NewServer(NewRegistry(testTTL, time.Now), players, MockAuth{}, ServerConfig{
+	srv := NewServer(NewRegistry(testTTL, testTTL, time.Now), players, MockAuth{}, ServerConfig{
 		HeartbeatInterval:  HeartbeatInterval,
 		RegisterTimeout:    testRegisterTimeout,
 		PlayerReadyTimeout: testPlayerTimeout,

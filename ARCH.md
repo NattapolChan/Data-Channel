@@ -60,6 +60,7 @@ Registry entries maintain `robot_id` under one mutex. Each robot process generat
 - The robot holds one `RobotStream` each and sends a heartbeat every `HeartbeatInterval` seconds.
 - The Cloud lease is `HeartbeatTTL`. A sweeper marks robots OFFLINE every `SweepInterval`.
 - A clean close marks the robot OFFLINE immediately without waiting for the TTL.
+- An OFFLINE robot is dropped from the registry after `OfflineRetention`, so the registry doesn't grow with every robot id ever seen.
 - We add `CONNECTING` state to avoid lock contention in the registry.
 
 ### Three liveness signals, three questions
@@ -80,8 +81,6 @@ Registry entries maintain `robot_id` under one mutex. Each robot process generat
 
 Any failure during connection revert everything back and delete the session
 
-Why `PlayerStream` instead of just watching the child process: the Cloud does see a local Player exit, but the stream also carries the Player's endpoint, proves it is the Player this session spawned (spawn token), and lets the Player notice the Cloud dying and exit. Most importantly it works unchanged when Players run on other machines (Kubernetes Pods), where there is no child process to watch.
-
 
 ## 5. Failure Handlings (some examples)
 | Cases | Detection | Recovery / Response / Protection |
@@ -89,6 +88,7 @@ Why `PlayerStream` instead of just watching the child process: the Cloud does se
 | User crashes | Robot and Player: `alive/user` drops | Robot stops. Player exits -> `PlayerStream` ends -> Cloud ends the session -> robot leaves the P2P session, state changes from IN_SESSION -> ONLINE. |
 | Player crashes | Cloud: `PlayerStream` ends | Cloud ends the session. User sees `alive/player` drop and leaves the session |
 | Robot disconnects / loses power | Cloud: TTL lease expires | robot state in the Cloud's registry -> OFFLINE, Player stop, User sees Robot and Player liveness drop. |
+| Robot <-> Player link down (both still reach the Cloud) | Player: `alive/robot` drops | Zenoh redials. If the robot isn't back within `ROBOT_LOSS_GRACE_S`, the Player exits and the Cloud ends the session. |
 | Robot cut off from the Cloud > TTL | Cloud: TTL lease expires. Robot: watchdog timeout | Cloud: OFFLINE + stop Player. Robot: disconnect the P2P session and stops. |
 | Robot reconnects, but Cloud already removed the session | Robot: comparing `RegisterRobotAck.session_id` with new session id | robot disconnect the stale P2P session. |
 | Command delayed by TCP retransmission (after recover from outage) | Robot: `ts_ns` older than `MAX_COMMAND_AGE_S`| reject the commands |

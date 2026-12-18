@@ -10,7 +10,7 @@ import math
 import time
 from typing import Callable
 
-from pkg import config
+from examples import config
 
 log = logging.getLogger(__name__)
 

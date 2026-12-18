@@ -67,7 +67,7 @@ func (m *PlayerManager) Stop(sessionID string) {
 	p, ok := m.players[sessionID]
 	m.mu.Unlock()
 	if ok {
-		m.terminate(p)
+		go m.terminate(p)
 	}
 }
 

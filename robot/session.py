@@ -3,8 +3,9 @@ import threading
 import time
 
 from pkg import config, topics
-from pkg.codec import MOVES, Command, SensorData, StatusEvent, to_json
+from pkg.codec import MOVES, Command, SensorData, StatusEvent, log_received
 from pkg.pubsub import Delivery, Message, PubSub
+from pkg.status import publish_status
 
 log = logging.getLogger("robot")
 
@@ -38,12 +39,13 @@ class RobotSession:
 
     def _on_command(self, msg: Message) -> None:
         cmd = Command.FromString(msg.payload)
-        log.info("recv %s %s", msg.topic, to_json(cmd))
+        log_received(log, msg.topic, cmd)
         with self._lock:
             error = self._apply(cmd)
         if error:
             log.warning("rejected command: %s", error)
-        self._publish_status("command_rejected" if error else "command_ack", error or cmd.command)
+        publish_status(self._ps, self._robot_id, "robot", "command_rejected" if error else "command_ack",
+                       error or cmd.command)
 
     def _apply(self, cmd: Command) -> str:
         if self._token is None or cmd.session_token != self._token:
@@ -62,7 +64,7 @@ class RobotSession:
         return ""
 
     def _on_status(self, msg: Message) -> None:
-        log.info("recv %s %s", msg.topic, to_json(StatusEvent.FromString(msg.payload)))
+        log_received(log, msg.topic, StatusEvent.FromString(msg.payload))
 
     def _on_user_liveliness(self, alive: bool) -> None:
         # The cloud owns the session's lifetime
@@ -70,7 +72,3 @@ class RobotSession:
             log.warning("lost the user, stopping robot")
             with self._lock:
                 self._robot.stop()
-
-    def _publish_status(self, event_type: str, detail: str) -> None:
-        event = StatusEvent(source="robot", type=event_type, detail=detail, ts_ns=time.time_ns())
-        self._ps.publish(topics.status(self._robot_id), event.SerializeToString(), Delivery.RELAX)

@@ -6,16 +6,11 @@ from typing import Callable
 from google.protobuf.message import Message as Proto
 
 from pkg import topics
-from pkg.codec import Command, ProcessedData, SensorData, StatusEvent, to_json
+from pkg.codec import Command, ProcessedData, SensorData, StatusEvent, log_received
 from pkg.pubsub import Delivery, Message, PubSub
+from pkg.status import publish_status
 
 log = logging.getLogger("user")
-
-def log_received(topic: str, msg: Proto) -> None:
-    latency = ""
-    if isinstance(msg, (SensorData, ProcessedData)):
-        latency = f" latency={(time.time_ns() - msg.ts_ns) / 1e6:.2f}ms"
-    log.info("recv %s %s%s", topic, to_json(msg), latency)
 
 
 class UserSession:
@@ -47,11 +42,7 @@ class UserSession:
         self._ps.publish(topics.command(self._robot_id), cmd.SerializeToString(), Delivery.RELIABLE)
 
     def send_data(self, text: str) -> None:
-        self._publish_status("data", text)
-
-    def _publish_status(self, event_type: str, detail: str) -> None:
-        event = StatusEvent(source="user", type=event_type, detail=detail, ts_ns=time.time_ns())
-        self._ps.publish(topics.status(self._robot_id), event.SerializeToString(), Delivery.RELIABLE)
+        publish_status(self._ps, self._robot_id, "user", "data", text, Delivery.RELIABLE)
 
     def _liveliness_handler(self, role: str, alive_event: threading.Event) -> Callable[[bool], None]:
         def on_change(alive: bool) -> None:
@@ -67,4 +58,4 @@ class UserSession:
         return on_change
 
     def _decoder(self, msg_type: type[Proto]) -> Callable[[Message], None]:
-        return lambda msg: log_received(msg.topic, msg_type.FromString(msg.payload))
+        return lambda msg: log_received(log, msg.topic, msg_type.FromString(msg.payload))

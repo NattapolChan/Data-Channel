@@ -23,7 +23,7 @@ func main() {
 	advertiseHost := flag.String("advertise-host", "127.0.0.1", "host robots and users dial to reach Players")
 	flag.Parse()
 
-	registry := cs.NewRegistry(cs.HeartbeatTTL, time.Now)
+	registry := cs.NewRegistry(cs.HeartbeatTTL, cs.OfflineRetention, time.Now)
 	lis, err := net.Listen("tcp", *listen)
 	if err != nil {
 		log.Fatalf("listen: %v", err)

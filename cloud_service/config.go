@@ -7,6 +7,7 @@ const (
 	HeartbeatInterval = 1 * time.Second
 	HeartbeatTTL      = 3 * HeartbeatInterval
 	SweepInterval     = HeartbeatInterval / 2
+	OfflineRetention  = 10 * time.Minute // ListRobots shows an OFFLINE robot this long
 
 	RegisterTimeout    = 5 * time.Second // first message on a stream
 	PlayerReadyTimeout = 5 * time.Second

@@ -1,5 +1,3 @@
-// NOTE: might need refactoring
-
 package cloudservice
 
 import (
@@ -60,14 +58,15 @@ type robot struct {
 
 // Registry is the SSOT for robot state. Every state transition needs mutex.
 type Registry struct {
-	mu     sync.Mutex
-	robots map[string]*robot
-	ttl    time.Duration
-	now    func() time.Time
+	mu        sync.Mutex
+	robots    map[string]*robot
+	ttl       time.Duration
+	retention time.Duration // OFFLINE robots are forgotten this long after their last heartbeat
+	now       func() time.Time
 }
 
-func NewRegistry(ttl time.Duration, now func() time.Time) *Registry {
-	return &Registry{robots: map[string]*robot{}, ttl: ttl, now: now}
+func NewRegistry(ttl, retention time.Duration, now func() time.Time) *Registry {
+	return &Registry{robots: map[string]*robot{}, ttl: ttl, retention: retention, now: now}
 }
 
 // Register adds a robot, resumes the same instance within its lease, or hands a dead/stale robot to a new instance.
@@ -187,13 +186,16 @@ func (r *Registry) List() []RobotInfo {
 	return out
 }
 
-// Sweep marks robots with stale heartbeats OFFLINE
+// Sweep marks robots with stale heartbeats OFFLINE, and forgets long-OFFLINE ones
 func (r *Registry) Sweep() []Expired {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var expired []Expired
 	for id, rb := range r.robots {
-		if rb.status != StatusOffline && !r.alive(rb) {
+		switch {
+		case rb.status == StatusOffline && r.now().Sub(rb.lastHeartbeat) > r.retention:
+			delete(r.robots, id)
+		case rb.status != StatusOffline && !r.alive(rb):
 			expired = append(expired, Expired{RobotID: id, SessionID: r.setOffline(rb)})
 		}
 	}

@@ -5,18 +5,18 @@ import queue
 import signal
 import sys
 import threading
-import time
 from typing import Callable
 
 import grpc
 
 from examples.terrain import classify
 from pkg import config, topics
-from pkg.codec import ProcessedData, SensorData, StatusEvent, to_json
+from pkg.codec import ProcessedData, SensorData, StatusEvent, log_received
 from pkg.codec import control_pb2 as pb
 from pkg.codec.control_pb2_grpc import ControlServiceStub
 from pkg.pubsub import Delivery, Message, PubSub
 from pkg.pubsub.zenoh_impl import ZenohPubSub
+from pkg.status import publish_status
 
 log = logging.getLogger("player")
 
@@ -24,11 +24,14 @@ SPAWN_TOKEN_ENV = "PLAYER_SPAWN_TOKEN"
 
 
 class Player:
-    def __init__(self, ps: PubSub, robot_id: str, analyze: Callable[[float], str]) -> None:
+    def __init__(self, ps: PubSub, robot_id: str, analyze: Callable[[float], str],
+                 robot_loss_grace_s: float = config.ROBOT_LOSS_GRACE_S) -> None:
+        self._robot_loss_grace_s = robot_loss_grace_s
         self._ps = ps
         self._robot_id = robot_id
         self._analyze = analyze  # the model: sensor state -> status
         self.user_seen = False
+        self._robot_lost: threading.Timer | None = None
         self.processed = 0
         self.done = threading.Event()
         self.exit_reason = ""
@@ -38,11 +41,11 @@ class Player:
         self._ps.subscribe(topics.sensor(rid), self._on_sensor)
         self._ps.subscribe(topics.status(rid), self._on_status)
         self._ps.watch_liveliness(topics.alive(rid, "user"), self._on_user_liveliness)
+        self._ps.watch_liveliness(topics.alive(rid, "robot"), self._on_robot_liveliness)
         self._ps.declare_liveliness(topics.alive(rid, "player"))
 
     def publish_status(self) -> None:
-        event = StatusEvent(source="player", type="stats", detail=f"processed={self.processed}", ts_ns=time.time_ns())
-        self._ps.publish(topics.status(self._robot_id), event.SerializeToString(), Delivery.RELAX)
+        publish_status(self._ps, self._robot_id, "player", "stats", f"processed={self.processed}")
 
     def stop(self, reason: str) -> None:
         if not self.done.is_set():
@@ -51,14 +54,14 @@ class Player:
 
     def _on_sensor(self, msg: Message) -> None:
         sensor = SensorData.FromString(msg.payload)
-        log.info("recv %s %s", msg.topic, to_json(sensor))
+        log_received(log, msg.topic, sensor)
         processed = ProcessedData(state=sensor.state, status=self._analyze(sensor.state),
                                   ts_ns=sensor.ts_ns)
         self._ps.publish(topics.processed(self._robot_id), processed.SerializeToString(), Delivery.RELAX)
         self.processed += 1
 
     def _on_status(self, msg: Message) -> None:
-        log.info("recv %s %s", msg.topic, to_json(StatusEvent.FromString(msg.payload)))
+        log_received(log, msg.topic, StatusEvent.FromString(msg.payload))
 
     def _on_user_liveliness(self, alive: bool) -> None:
         if alive:
@@ -66,6 +69,17 @@ class Player:
             log.info("user joined, peers=%s", self._ps.peers())
         elif self.user_seen:
             self.stop("user left")
+
+    def _on_robot_liveliness(self, alive: bool) -> None:
+        # zenoh redials a broken link: end the session only if the robot stays unreachable
+        if self._robot_lost:
+            self._robot_lost.cancel()
+            self._robot_lost = None
+        if not alive:
+            log.warning("lost the robot, ending in %.0fs unless it returns", self._robot_loss_grace_s)
+            self._robot_lost = threading.Timer(self._robot_loss_grace_s, self.stop, args=("lost the robot",))
+            self._robot_lost.daemon = True
+            self._robot_lost.start()
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:

@@ -8,7 +8,10 @@ import (
 	"time"
 )
 
-const ttl = 3 * time.Second
+const (
+	ttl       = 3 * time.Second
+	retention = time.Minute
+)
 
 type fakeClock struct {
 	mu sync.Mutex
@@ -29,7 +32,7 @@ func (c *fakeClock) Advance(d time.Duration) {
 
 func newTestRegistry() (*Registry, *fakeClock) {
 	clock := &fakeClock{t: time.Unix(0, 0)}
-	return NewRegistry(ttl, clock.Now), clock
+	return NewRegistry(ttl, retention, clock.Now), clock
 }
 
 func mustNil(t *testing.T, err error) {
@@ -192,5 +195,11 @@ func TestSweepExpiresStaleRobots(t *testing.T) {
 	}
 	if len(r.Sweep()) != 0 {
 		t.Fatal("offline robot expired twice")
+	}
+
+	clock.Advance(retention)
+	r.Sweep()
+	if names := r.List(); len(names) != 1 || names[0].ID != "r2" {
+		t.Fatalf("long-offline robot still listed: %+v", names)
 	}
 }
