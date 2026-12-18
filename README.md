@@ -68,7 +68,8 @@ recv robot/r1/command {"command": "forward", "speed": 0.5, "session_token": "...
 
 To type commands without the log stream in the way, send stderr to a file and `tail -f` it in another terminal (see [EXAMPLE.md](EXAMPLE.md)):
 ```bash
-docker compose run --rm -T user --user-id user_1 2> user_1.log   # or: python3 -m user.cli --user-id user_1 2> user_1.log
+mkdir logs
+docker compose run --rm -T user --user-id user_1 2> logs/user_1.log   # or: python3 -m user.cli --user-id user_1 2> logs/user_1.log
 ```
 
 ## Running each part separately (no Docker)

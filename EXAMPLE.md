@@ -25,9 +25,10 @@ Terminal 3: `robot[r1] registered with cloud (instance 103b...), heartbeat 1.0s,
 
 ```bash
 # Terminal 4: -T keeps the message log (stderr) out of the prompt
-docker compose run --rm -T user --user-id user_1 2> user_1.log
+mkdir logs
+docker compose run --rm -T user --user-id user_1 2> logs/user_1.log
 # Terminal 5
-tail -f user_1.log
+tail -f logs/user_1.log
 ```
 
 ## A3. Connect
