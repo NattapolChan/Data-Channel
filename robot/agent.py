@@ -8,11 +8,10 @@ import uuid
 
 import grpc
 
-from pkg import auth, config
+from pkg import auth, config, plugin
 from pkg.codec import control_pb2 as pb
 from pkg.codec.control_pb2_grpc import ControlServiceStub
 from pkg.pubsub.zenoh_impl import ZenohPubSub
-from examples.terrain import TerrainRobot
 from robot.session import RobotSession
 
 log = logging.getLogger("robot")
@@ -23,7 +22,7 @@ class Rejected(Exception):
 
 
 class RobotAgent:
-    def __init__(self, robot, robot_id: str, cloud_addr: str, listen: str, advertise_host: str) -> None:
+    def __init__(self, robot: plugin.Robot, robot_id: str, cloud_addr: str, listen: str, advertise_host: str) -> None:
         self._robot = robot
         self._robot_id = robot_id
         self._instance_id = uuid.uuid4().hex  # reused on reconnect, so the cloud resumes this robot's session
@@ -148,6 +147,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--cloud", default=config.CLOUD_ADDR)
     p.add_argument("--listen-host", default="0.0.0.0")
     p.add_argument("--advertise-host", required=True)
+    p.add_argument("--robot", default=config.ROBOT_IMPL, help="robot class, as module:name")
     return p.parse_args(argv)
 
 
@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                         format=f"%(asctime)s robot[{args.robot_id}] %(message)s")
 
-    agent = RobotAgent(TerrainRobot(), args.robot_id, args.cloud,
+    agent = RobotAgent(plugin.load(args.robot)(), args.robot_id, args.cloud,
                        f"tcp/{args.listen_host}:0", args.advertise_host)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: agent.shutdown())

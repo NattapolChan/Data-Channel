@@ -5,12 +5,9 @@ import queue
 import signal
 import sys
 import threading
-from typing import Callable
-
 import grpc
 
-from examples.terrain import classify
-from pkg import config, topics
+from pkg import config, plugin, topics
 from pkg.codec import ProcessedData, SensorData, StatusEvent, log_received
 from pkg.codec import control_pb2 as pb
 from pkg.codec.control_pb2_grpc import ControlServiceStub
@@ -24,7 +21,7 @@ SPAWN_TOKEN_ENV = "PLAYER_SPAWN_TOKEN"
 
 
 class Player:
-    def __init__(self, ps: PubSub, robot_id: str, analyze: Callable[[float], str],
+    def __init__(self, ps: PubSub, robot_id: str, analyze: plugin.Model,
                  robot_loss_grace_s: float = config.ROBOT_LOSS_GRACE_S) -> None:
         self._robot_loss_grace_s = robot_loss_grace_s
         self._ps = ps
@@ -89,6 +86,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--cloud", required=True, help="address for PlayerStream")
     p.add_argument("--listen-host", default="0.0.0.0")
     p.add_argument("--advertise-host", required=True)
+    p.add_argument("--model", default=config.PLAYER_MODEL, help="analysis function, as module:name")
     p.add_argument("--user-join-timeout", type=float, default=config.USER_JOIN_TIMEOUT_S)
     return p.parse_args(argv)
 
@@ -105,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         log.exception("failed to start pub/sub node")
         return 1
 
-    player = Player(ps, args.robot_id, classify)
+    player = Player(ps, args.robot_id, plugin.load(args.model))
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda signum, _: player.stop(signal.Signals(signum).name))
 

@@ -4,6 +4,9 @@ SENSOR_PERIOD_S = 1.0
 PLAYER_STATUS_PERIOD_S = 7.0
 MESH_CONNECT_TIMEOUT_S = 5.0
 MAX_COMMAND_AGE_S = 1.0
+# the robot and model, as "module:name", loaded at startup (see pkg/plugin.py)
+ROBOT_IMPL = "examples.terrain:TerrainRobot"
+PLAYER_MODEL = "examples.terrain:classify"
 DEFAULT_SPEED = 1.0  # jetbot's default for forward/backward/left/right
 
 ZENOH_LEASE_MS = 3000

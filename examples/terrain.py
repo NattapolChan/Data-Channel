@@ -1,9 +1,5 @@
 """
-Example robot and model, not part of the data channel.
-
-TerrainRobot mocks the JetBot API (https://github.com/NVIDIA-AI-IOT/jetbot/blob/master/jetbot/robot.py)
-on a straight track: forward/backward move it, and its sensor reads the terrain height under it.
-classify is the Player's stand-in model: steep terrain is a warning.
+Example robot and model, Example case B. scenario
 """
 import logging
 import math

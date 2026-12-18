@@ -2,7 +2,7 @@ import logging
 import threading
 import time
 
-from pkg import config, topics
+from pkg import config, plugin, topics
 from pkg.codec import MOVES, Command, SensorData, StatusEvent, log_received
 from pkg.pubsub import Delivery, Message, PubSub
 from pkg.status import publish_status
@@ -10,7 +10,7 @@ from pkg.status import publish_status
 log = logging.getLogger("robot")
 
 class RobotSession:
-    def __init__(self, ps: PubSub, robot, robot_id: str, session_id: str, session_token: str) -> None:
+    def __init__(self, ps: PubSub, robot: plugin.Robot, robot_id: str, session_id: str, session_token: str) -> None:
         self.session_id = session_id
         self._ps = ps
         self._robot = robot

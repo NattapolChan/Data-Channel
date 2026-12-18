@@ -35,7 +35,7 @@ docker compose run --rm user --user-id user_1
 - A. Interactive: five terminals (Cloud, Player, robot, operator, log), each through docker
 - B. No-Input closed loop: `make cloud && scripts/demo.sh`
 
-The robot and Player logic in `examples/terrain.py` is a stand-in (terrain height under a robot on a track, a threshold "model"); the system is the data channel around it.
+The robot and Player logic in `examples/terrain.py` is for example case B. The core knows only the robot interface defined in `pkg/plugin.py`.
 
 User CLI commands:
 | Command | Description |
