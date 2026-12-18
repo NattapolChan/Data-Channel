@@ -54,11 +54,10 @@ class RobotAgent:
 
     def shutdown(self) -> None:
         self._stopping.set()
-        self._outbox.put(None)  # half-closes the stream: the cloud sees a clean EOF and marks us OFFLINE at once
+        self._outbox.put(None)
 
     def publish_sensors(self, period_s: float) -> None:
         while not self._stopping.wait(period_s):
-            # held only for a DROP publish, which never blocks; keeps end() from closing the node mid-publish
             with self._lock:
                 if self._mesh:
                     self._mesh.publish_sensor()

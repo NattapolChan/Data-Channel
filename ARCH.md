@@ -70,24 +70,24 @@ Registry entries maintain `robot_id` under one mutex. Each robot process generat
 ## 4. Connection Sequence
 1. User -> Cloud: `ConnectToRobot(robot_id)`
 2. Cloud: ONLINE -> CONNECTING and spawns a Player process
-3. Player: binds Zenoh on port 0 (dynamically discovered), and registers its endpoint on `PlayerStream`.
+3. Player: opens Zenoh listener on port 0 (OS picks a free port), and uses the port from OS in `player_ep = tcp/<advertise_host>:<port>` on `PlayerStream`.
 4. Cloud -> Robot: `StartMesh(session_id, session_token, player_ep)`.
-5. Robot: binds Zenoh on port 0 and send the acknowledgement `MeshReadyAck(ok, robot_ep)`.
+5. Robot: opens its own listener on port 0, connect to `player_ep`, and replies `MeshReadyAck(ok, robot_ep)`.
 6. Cloud: IN_SESSION, returns `(session_id, session_token, player_ep, robot_ep)`.
-7. User: check the Player and the robot, waits for both liveliness tokens.
+7. User: reach to both `player_ep` and `robot_ep` and wait for both liveliness token
 
-Any failure during connection rolls everything back: stop the Player, `StopMesh`, and send an error code to User.
+Any failure during connection revert everything back and delete the session
 
 ## 5. Failure Handlings (some examples)
-| Cases | Detection | Recovery / Response |
+| Cases | Detection | Recovery / Response / Protection |
 |---|---|---|
 | User crashes | Robot and Player: `alive/user` drops | Robot stops. Player exits -> `PlayerStream` ends -> Cloud ends the session -> robot leaves the P2P session, state changes from IN_SESSION -> ONLINE. |
-| Player crashes | Cloud: `PlayerStream` ends immediately | Cloud ends the session. User sees `alive/player` drop and leaves the session |
-| Robot disconnects / loses power | Cloud: lease expires | robot -> OFFLINE, Player stopped, User sees robot and Player drop. |
-| Robot cut off from the Cloud > TTL | Both sides by timer, no message needed. Cloud: lease expires. Robot: watchdog fires | Cloud: OFFLINE + stop Player. Robot: leaves the P2P session and stops. |
-| Robot reconnects, but the Cloud already ended its session (`StopMesh` lost, or the lease expired before the watchdog fired) | Robot, from `RegisterRobotAck.session_id` | Ack's `session_id` != the robot's session -> robot leaves the stale P2P session. |
-| Command delayed by retransmits | Robot: `ts_ns` older | Rejected as "stale"; `stop` is always accepted. |
-| Cloud crashes | Everyone | Registry is in memory: all sessions end, robots re-register when it returns. |
+| Player crashes | Cloud: `PlayerStream` ends | Cloud ends the session. User sees `alive/player` drop and leaves the session |
+| Robot disconnects / loses power | Cloud: TTL lease expires | robot state in the Cloud's registry -> OFFLINE, Player stop, User sees Robot and Player liveness drop. |
+| Robot cut off from the Cloud > TTL | Cloud: TTL lease expires. Robot: watchdog timeout | Cloud: OFFLINE + stop Player. Robot: disconnect the P2P session and stops. |
+| Robot reconnects, but Cloud already removed the session | Robot: comparing `RegisterRobotAck.session_id` with new session id | robot disconnect the stale P2P session. |
+| Command delayed by TCP retransmission (after recover from outage) | Robot: `ts_ns` older than `MAX_COMMAND_AGE_S`| reject the commands |
+| Cloud crashes | Everyone: lost grpc liveness check | Registry is in memory: all sessions end, robots re-register when returns. |
 
 ## 6. Security
 - User + Robot Identity: every gRPC call carries `authorization: Bearer <token>`, checked by the Cloud `Authenticator`. `MockAuth` now use the token as the caller id (mocked), and a robot may only register as itself.
@@ -100,9 +100,8 @@ Any failure during connection rolls everything back: stop the Player, `StopMesh`
 - Each node binds port 0 and advertises `ADVERTISE_HOST:port`; the Cloud only relays endpoints.
 
 ## 8. Future
-- Scale out: one Kubernetes Pod per Player (the `Players` interface and `PlayerStream` already allow it; the Player dials the Cloud wherever it runs). Registry in etcd, whose leases map to our heartbeat TTL, so Cloud replicas can restart without losing sessions.
-- NAT: robots on cellular can't accept inbound links. Add a Zenoh router or a TURN-style relay.
-- Large payloads / video: Zenoh can carry it as encoded frames (e.g. H.264) on its own `robot/{id}/video` topic with `DROP`, plus Zenoh priorities so commands go ahead of frames and a UDP/QUIC link to avoid TCP head-of-line blocking. WebRTC/RTP only if we need browser clients, adaptive bitrate or NAT traversal built in.
+- Scale out: one Kubernetes Pod per Player. Registry has to be in distributed KV storage.
+- Large payloads / video: Zenoh can carry it as encoded frames need a separate topics.
 - Observers: read-only sessions and last-value cache for `status`.
 
 ## Message Spec

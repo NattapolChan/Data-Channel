@@ -17,7 +17,6 @@ import (
 )
 
 func main() {
-	// NOTE: to protect the port in docker
 	listen := flag.String("listen", ":50051", "gRPC listen address")
 	python := flag.String("python", "python3", "Python interpreter for Players")
 	playerDir := flag.String("player-dir", ".", "repo root, where `python -m cloud_service.player` runs")

@@ -10,13 +10,14 @@ services:
     # now still one cgroup for the control plane and every Player
     mem_limit: 512m
     cpus: 1.0
-    pids_limit: 256
+    pids_limit: 4096 # counts threads: each Player has ~20
 
   robot:
     <<: *node
     build: {context: ., target: python}
     image: robotchannel-python # shared with user
     command: ["python", "-m", "robot.agent", "--robot-id", "r1", "--cloud", "cloud:50051", "--advertise-host", "robot"]
+    restart: on-failure # a fast restart is rejected while the crashed instance's lease lives; retry until it expires
     depends_on: [cloud]
 
   user:

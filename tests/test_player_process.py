@@ -39,7 +39,7 @@ def test_exits_when_it_loses_the_cloud(fake_cloud, tmp_path):
 def test_start_failure_exits_1():
     proc = subprocess.run(
         [sys.executable, "-m", "cloud_service.player", "--robot-id", RID, "--session-id", "s1",
-         "--cloud", "127.0.0.1:1", "--listen-host", "256.0.0.1", "--advertise-host", "x"],
+         "--cloud", "127.0.0.1:1", "--listen-host", "192.0.2.1", "--advertise-host", "x"],
         capture_output=True, text=True, timeout=TIMEOUT_S,
     )
     assert proc.returncode == 1
