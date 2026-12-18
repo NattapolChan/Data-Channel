@@ -35,9 +35,10 @@ User CLI commands:
 | Command | Description |
 |---|---|
 | `list` |  Robots in the Cloud registry: `ONLINE`, `CONNECTING`, `IN_SESSION` or `OFFLINE`, with the last heartbeat |
-| `connect <robot_id>` | Starts a session: the Cloud spawns a Player, then the User joins the robot and the Player |
-| `forward\|backward\|left\|right [speed]` | Send command to the robot. Robot replies with a `command_ack` or `command_rejected` status |
-| `stop` | Stop the robots |
+| `connect <robot_id>` | Starts a session as the controlling user: the Cloud spawns a Player, then the User joins the robot and the Player |
+| `watch <robot_id>` | Joins a robot's running session read-only: receives `sensor`, `processed` and `status`, cannot send commands |
+| `forward\|backward\|left\|right [speed]` | Send command to the robot, speed 0-1 (default 1). Robot replies with a `command_ack` or `command_rejected` status |
+| `stop` | Stop the robot |
 | `send <text>` | Mock text send to the Player and the robot on the `status` topic |
 | `peers` | Zenoh ids this node links to directly. |
 | `disconnect` | Ends the session. Player stops and the robot disconnect from the triangle |
@@ -71,9 +72,11 @@ tail -f user.log
 ```
 
 ## Running each part separately (no Docker)
-Requires python >= 3.11
+Requires Python >= 3.11, Go >= 1.26 and `protoc`:
 ```bash
 python3 -m pip install -r requirements.txt
+go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
 make proto cloud
 ```
 
@@ -95,8 +98,12 @@ python3 -m user.cli --user-id alice --cloud 127.0.0.1:50051
 
 ```bash
 make test        # both
-make test-go     # Control Plane: registry, server, PlayerManager (with -race)
-make test-py     # Data Plane: robot/player/user logic, Player process, Zenoh triangle, and e2e
+make test-go     # Go control plane
+make test-py     # all Python tests
+
+python3 -m pytest tests/unit          # robot and Player logic on an in-memory bus (no network)
+python3 -m pytest tests/integration   # real Zenoh triangle and a real Player process, with a fake cloud
+python3 -m pytest tests/e2e           # real Go cloud + robot + CLI processes: session, watcher, crashes
 ```
 
 ## Failure and performance scripts
@@ -115,6 +122,8 @@ python3 -m bench.scale --sessions 5,10,25,50
 python3 -m bench.control_load --robots 1000,5000,10000
 ```
 
+Results and method: [docs/benchmark.md](docs/benchmark.md).
+
 ## Repository layout
 
 ```text
@@ -126,12 +135,13 @@ python3 -m bench.control_load --robots 1000,5000,10000
 ├── proto/           # control.proto (gRPC) and messages.proto (data plane)
 ├── scripts/
 ├── bench/
-├── tests/
+├── tests/           # unit/, integration/, e2e/ (Go tests sit next to the Go code)
+├── docs/            # benchmark results, detailed sequences and failure cases
 └── docker-compose.yaml
 ```
 
 ## Assumptions
 
-- Only one user can connect to a given robot at a time, forming the triangle with a Player spawned by the Cloud. Multiple read-only viewers are not supported yet.
+- One controlling user per robot at a time, only it can command the robot, and it forms the triangle with a Player spawned by the Cloud. Other users can `watch` the same session read-only. They can join the same topics, so every subscriber receives every message.
 - Player process should exist only with active sessions so it is not leaking. A Player is spawned when a User connects to an `ONLINE` robot, and ends automatically when the User disconnects, the User's Zenoh liveliness drops, or the Robot went `OFFLINE`.
-- Multi-host deployments assume clocks are already synced via NTP. Heartbeat leases and liveliness timeouts use local timers, but message timestamps (`ts_ns`), and rejecting stale commands, compare clocks across machines.
+- Multi-host deployments assume clocks are already synced via NTP. Heartbeat leases and liveliness timeouts use local timers, but message timestamps (`ts_ns`) and rejecting stale commands, have to compare with clocks across machines.

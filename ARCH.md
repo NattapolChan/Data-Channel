@@ -1,9 +1,9 @@
 # Real-Time Robot Data Channel - Architecture
 
 ## Design Rules
-1. No lock during network I/O
-2. Timeout on every network wait: Every RPC, stream handshake and Player start has a timeout.
-3. Leases for in-flight session: Robot liveness and session are TTL leases, so a crash session will eventually get cleaned up.
+1. No shared Cloud lock during network I/O
+2. Every wait is bounded: Player start and triangle mesh setup have timeouts. A stream must register within `RegisterTimeout`.
+3. TTL Leases for active session: Robot liveness and session are TTL leases, so a crashed session will eventually get cleaned up.
 4. One owner per resource: The Cloud owns sessions and Players. On every connect or reconnect `RegisterRobotAck.session_id` tells the robot which session the Cloud holds.
 
 ## 1. Overview
@@ -33,7 +33,9 @@
 | Encoding | Protobuf (`proto/control.proto`) | Protobuf (`proto/messages.proto`) |
 | For | register, heartbeat, list, connect, disconnect, session setup | sensor, processed, command, status |
 
-Every node in data-plane connects only to the endpoints Cloud assings. We assume that this connection is not blocked / is discoverable.
+Every node in data-plane connects only to the endpoints Cloud assigns. We assume that this connection is not blocked / is discoverable.
+
+We use Go for the control-plane (better concurrency control, strict type), Python for the data-plane (official Zenoh bindings).
 
 ## 3. Robot Registration and Liveness
 Registry entries maintain `robot_id` under one mutex. Each robot process generates a UUID `instance_id` at startup, which we can distinguish a reconnect session from a duplicate session.
@@ -78,6 +80,10 @@ Registry entries maintain `robot_id` under one mutex. Each robot process generat
 
 Any failure during connection revert everything back and delete the session
 
+Why `PlayerStream` instead of just watching the child process: the Cloud does see a local Player exit, but the stream also carries the Player's endpoint, proves it is the Player this session spawned (spawn token), and lets the Player notice the Cloud dying and exit. Most importantly it works unchanged when Players run on other machines (Kubernetes Pods), where there is no child process to watch.
+
+**Watchers.** `WatchRobot(robot_id)` returns the running session's `player_ep` and `robot_ep`, but no `session_token`. A watcher joins the same topics, so every subscriber gets every message, but the robot rejects any command from it. It declares no `alive/user` token, so it coming or going never stops the robot or the Player, and it leaves when the Player's token drops.
+
 ## 5. Failure Handlings (some examples)
 | Cases | Detection | Recovery / Response / Protection |
 |---|---|---|
@@ -91,7 +97,8 @@ Any failure during connection revert everything back and delete the session
 
 ## 6. Security
 - User + Robot Identity: every gRPC call carries `authorization: Bearer <token>`, checked by the Cloud `Authenticator`. `MockAuth` now use the token as the caller id (mocked), and a robot may only register as itself.
-- Session token: `ConnectToRobot` returns a random `session_token`. The robot rejects commands without it.
+- Session token: `ConnectToRobot` returns a random `session_token`. The robot rejects commands without it. It is redacted from logs.
+- Watchers get no token, but with no Zenoh access control a malicious watcher could subscribe to `command` and read it. Zenoh ACLs per session would close this.
 - Spawn token: each Player gets a one-time token by environment variable, so no one else can register as that session Player.
 - gRPC and Zenoh are in plaintext. Anyone on the network path can read or steal the session token. We need to add TLS to gRPC and Zenoh.
 
@@ -102,7 +109,7 @@ Any failure during connection revert everything back and delete the session
 ## 8. Future
 - Scale out: one Kubernetes Pod per Player. Registry has to be in distributed KV storage.
 - Large payloads / video: Zenoh can carry it as encoded frames need a separate topics.
-- Observers: read-only sessions and last-value cache for `status`.
+- Last-value cache for `status`, so a watcher joining mid-session sees the current state at once.
 
 ## Message Spec
 | Topic | Publisher | Subscriber(s) | Payload (logged as JSON) |
