@@ -46,16 +46,17 @@ class RobotSession:
     def _apply(self, cmd: Command) -> str:
         if self._token is None or cmd.session_token != self._token:
             return "invalid session token"
-        if cmd.command == "stop":  # stopping is always safe, however late
+        if cmd.command == "stop":
             self._robot.stop()
             return ""
         if cmd.command not in MOVES:
             return f"unknown command {cmd.command!r}"
+        if not 0.0 <= cmd.speed <= 1.0:
+            return f"invalid speed {cmd.speed}"
         # a move delayed by an outage (TCP retransmits) should not run
         if time.time_ns() - cmd.ts_ns > config.MAX_COMMAND_AGE_S * 1e9:
             return "stale command"
-        move = getattr(self._robot, cmd.command)
-        move(cmd.speed) if cmd.speed else move()
+        getattr(self._robot, cmd.command)(cmd.speed)
         return ""
 
     def _on_status(self, msg: Message) -> None:

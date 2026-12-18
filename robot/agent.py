@@ -4,7 +4,6 @@ import queue
 import signal
 import sys
 import threading
-import time
 import uuid
 
 import grpc
@@ -44,6 +43,8 @@ class RobotAgent:
                 try:
                     self._run_stream()
                 except grpc.RpcError as e:
+                    if e.code() == grpc.StatusCode.ALREADY_EXISTS:
+                        raise Rejected(e.details()) from e
                     log.warning("control stream lost: %s", e.code().name)
                 if not self._stopping.is_set():
                     self._arm_watchdog()
@@ -85,8 +86,6 @@ class RobotAgent:
                 done.set()
 
     def _on_registered(self, ack: pb.RegisterRobotAck, outbox: queue.Queue, done: threading.Event) -> None:
-        if not ack.accepted:
-            raise Rejected(ack.error_message)
         self._cancel_watchdog()
         with self._lock:
             stale = self._mesh is not None and self._mesh.session_id != ack.session_id
@@ -101,7 +100,7 @@ class RobotAgent:
     @staticmethod
     def _heartbeat(outbox: queue.Queue, done: threading.Event, interval_s: float) -> None:
         while not done.wait(interval_s):
-            outbox.put(pb.RobotEvent(heartbeat=pb.Heartbeat(timestamp_ns=time.time_ns())))
+            outbox.put(pb.RobotEvent(heartbeat=pb.Heartbeat()))
 
     def _start_mesh(self, d: pb.StartMeshDirective) -> pb.MeshReadyAck:
         self._end_mesh("replaced by a new session")
