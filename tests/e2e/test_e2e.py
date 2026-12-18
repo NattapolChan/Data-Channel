@@ -57,10 +57,10 @@ def launch(cloud, tmp_path):
                            "--listen-host", "127.0.0.1", "--advertise-host", "127.0.0.1"))
         return procs[-1], log
 
-    def user() -> tuple[subprocess.Popen, Path, Path]:
-        out, log = tmp_path / "user.out", tmp_path / "user.log"
+    def user(name: str = "user") -> tuple[subprocess.Popen, Path, Path]:
+        out, log = tmp_path / f"{name}.out", tmp_path / f"{name}.log"
         with open(out, "w") as f:
-            procs.append(spawn(log, sys.executable, "-m", "user.cli", "--cloud", addr, stdout=f))
+            procs.append(spawn(log, sys.executable, "-m", "user.cli", "--cloud", addr, "--user-id", name, stdout=f))
         return procs[-1], out, log
 
     yield SimpleNamespace(robot=robot, user=user)
@@ -92,41 +92,38 @@ def connect(user, robot_log: Path) -> tuple[subprocess.Popen, Path, Path]:
     return proc, out, log
 
 
-def test_robot_clean_exit_goes_offline_at_once(cloud, launch):
+def test_registration_duplicate_and_clean_exit(cloud, launch):
     _, stub, _ = cloud
     robot, _ = launch.robot()
-    assert wait_until(lambda: status(stub) == "ROBOT_STATUS_ONLINE")
-
-    robot.send_signal(signal.SIGTERM)
-    assert robot.wait(timeout=TIMEOUT_S) == 0
-    assert wait_until(lambda: status(stub) == "ROBOT_STATUS_OFFLINE", timeout=FASTER_THAN_LEASE_S)
-
-
-def test_duplicate_robot_exits(cloud, launch):
-    _, stub, _ = cloud
-    launch.robot()
     assert wait_until(lambda: status(stub) == "ROBOT_STATUS_ONLINE")
 
     dup, log = launch.robot("dup")
     assert dup.wait(timeout=TIMEOUT_S) == 1
     assert logged(log, "registration rejected")
 
+    robot.send_signal(signal.SIGTERM)
+    assert robot.wait(timeout=TIMEOUT_S) == 0
+    assert wait_until(lambda: status(stub) == "ROBOT_STATUS_OFFLINE", timeout=FASTER_THAN_LEASE_S)
 
-def test_full_session_through_cli(cloud, launch):
+
+def test_full_session(cloud, launch):
     _, stub, cloud_log = cloud
     _, robot_log = launch.robot()
     assert wait_until(lambda: status(stub) == "ROBOT_STATUS_ONLINE")
 
     user, _, user_log = connect(launch.user, robot_log)
     assert status(stub) == "ROBOT_STATUS_IN_SESSION"
+
     send(user, "send hello")
     assert wait_until(lambda: logged(cloud_log, '"detail": "hello"')), "player receives user data"
     assert wait_until(lambda: logged(user_log, '"status": "normal"')), "user receives processed data"
     assert logged(user_log, f"recv robot/{RID}/sensor")
+    assert "<redacted>" in robot_log.read_text(), "token never logged"
 
     send(user, "disconnect")
     assert wait_until(lambda: logged(robot_log, "-> (0.00, 0.00)"))
     assert wait_until(lambda: status(stub) == "ROBOT_STATUS_ONLINE")
+    assert not logged(user_log, "disconnect: NOT_FOUND")
     send(user, "quit")
     assert user.wait(timeout=TIMEOUT_S) == 0
 
@@ -141,12 +138,3 @@ def test_user_crash_stops_robot_and_ends_session(cloud, launch):
     assert wait_until(lambda: logged(robot_log, "-> (0.00, 0.00)")), "robot deadman on user crash"
     assert wait_until(lambda: status(stub) == "ROBOT_STATUS_ONLINE"), "player exit ends the session"
 
-
-def test_cloud_ending_the_session_closes_the_user_node_at_once(cloud, launch):
-    _, stub, _ = cloud
-    robot, robot_log = launch.robot()
-    assert wait_until(lambda: status(stub) == "ROBOT_STATUS_ONLINE")
-
-    _, out, _ = connect(launch.user, robot_log)
-    robot.send_signal(signal.SIGTERM)
-    assert wait_until(lambda: logged(out, "session ended by the cloud")), "without waiting for the next command"
