@@ -8,6 +8,7 @@ const (
 	HeartbeatTTL      = 3 * HeartbeatInterval
 	SweepInterval     = HeartbeatInterval / 2
 
+	RegisterTimeout    = 5 * time.Second // first message on a stream
 	PlayerReadyTimeout = 5 * time.Second
 	PlayerStopTimeout  = 3 * time.Second
 	MeshReadyTimeout   = 7 * time.Second // > robot MESH_CONNECT_TIMEOUT_S

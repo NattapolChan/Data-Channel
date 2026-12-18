@@ -18,7 +18,7 @@ from user.session import UserSession
 log = logging.getLogger("user")
 
 IDLE_HELP = "commands: list, connect <robot_id>, quit"
-SESSION_HELP = "commands: forward|backward|left|right [speed], stop, send <text>, peers, list, disconnect, quit"
+SESSION_HELP = "commands: forward|backward|left|right [speed 0-1], stop, send <text>, peers, list, disconnect, quit"
 
 
 @dataclass
@@ -57,24 +57,24 @@ class Cli:
     def close(self) -> None:
         with self._lock:
             if self._conn:
-                self._leave(notify_cloud=True)
+                self._leave()
 
     def _session_command(self, verb: str, rest: str) -> None:
         session = self._conn.session
-        if verb in MOVES:
+        if verb == "peers":
+            print(self._conn.ps.peers())
+        elif verb == "disconnect":
+            self._leave()
+            print(IDLE_HELP)
+        elif verb in MOVES:
             try:
-                session.send_command(verb, float(rest) if rest else 0.0)
+                session.send_command(verb, float(rest) if rest else config.DEFAULT_SPEED)
             except ValueError:
                 print(SESSION_HELP)
         elif verb == "stop":
             session.send_command("stop")
         elif verb == "send" and rest:
             session.send_data(rest)
-        elif verb == "peers":
-            print(self._conn.ps.peers())
-        elif verb == "disconnect":
-            self._leave(notify_cloud=True)
-            print(IDLE_HELP)
         elif verb:
             print(SESSION_HELP)
 
@@ -114,15 +114,16 @@ class Cli:
         with self._lock:
             if self._conn is conn:
                 print("session ended by the cloud")
-                self._leave(notify_cloud=False)
+                self._conn = None
+                conn.ps.close()
                 print(IDLE_HELP)
 
-    def _leave(self, notify_cloud: bool) -> None:
+    def _leave(self) -> None:
         conn, self._conn = self._conn, None
+        conn.session.ended.set()  # our own leave: releases _watch_end, and the Player dropping is expected
+        # tell the cloud before closing the node: closing first makes the Player exit and end the session itself
+        self._disconnect(conn.robot_id, conn.resp)
         conn.ps.close()
-        conn.session.ended.set()  # releases _watch_end after a user-initiated leave
-        if notify_cloud:
-            self._disconnect(conn.robot_id, conn.resp)
 
     def _disconnect(self, robot_id: str, resp: pb.ConnectToRobotResponse) -> None:
         req = pb.DisconnectRequest(robot_id=robot_id, session_id=resp.session_id, session_token=resp.session_token)

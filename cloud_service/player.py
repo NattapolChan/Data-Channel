@@ -6,9 +6,11 @@ import signal
 import sys
 import threading
 import time
+from typing import Callable
 
 import grpc
 
+from examples.terrain import classify
 from pkg import config, topics
 from pkg.codec import ProcessedData, SensorData, StatusEvent, to_json
 from pkg.codec import control_pb2 as pb
@@ -21,16 +23,13 @@ log = logging.getLogger("player")
 SPAWN_TOKEN_ENV = "PLAYER_SPAWN_TOKEN"
 
 
-def classify(state: float, warn_threshold: float) -> str:
-    return "warning" if state > warn_threshold else "normal"
-
-
 class Player:
-    def __init__(self, ps: PubSub, robot_id: str, warn_threshold: float) -> None:
+    def __init__(self, ps: PubSub, robot_id: str, analyze: Callable[[float], str]) -> None:
         self._ps = ps
         self._robot_id = robot_id
-        self._warn_threshold = warn_threshold
+        self._analyze = analyze  # the model: sensor state -> status
         self.user_seen = False
+        self.processed = 0
         self.done = threading.Event()
         self.exit_reason = ""
 
@@ -41,6 +40,10 @@ class Player:
         self._ps.watch_liveliness(topics.alive(rid, "user"), self._on_user_liveliness)
         self._ps.declare_liveliness(topics.alive(rid, "player"))
 
+    def publish_status(self) -> None:
+        event = StatusEvent(source="player", type="stats", detail=f"processed={self.processed}", ts_ns=time.time_ns())
+        self._ps.publish(topics.status(self._robot_id), event.SerializeToString(), Delivery.RELAX)
+
     def stop(self, reason: str) -> None:
         if not self.done.is_set():
             self.exit_reason = reason
@@ -49,9 +52,10 @@ class Player:
     def _on_sensor(self, msg: Message) -> None:
         sensor = SensorData.FromString(msg.payload)
         log.info("recv %s %s", msg.topic, to_json(sensor))
-        processed = ProcessedData(state=sensor.state, status=classify(sensor.state, self._warn_threshold),
+        processed = ProcessedData(state=sensor.state, status=self._analyze(sensor.state),
                                   ts_ns=sensor.ts_ns)
         self._ps.publish(topics.processed(self._robot_id), processed.SerializeToString(), Delivery.RELAX)
+        self.processed += 1
 
     def _on_status(self, msg: Message) -> None:
         log.info("recv %s %s", msg.topic, to_json(StatusEvent.FromString(msg.payload)))
@@ -60,8 +64,6 @@ class Player:
         if alive:
             self.user_seen = True
             log.info("user joined, peers=%s", self._ps.peers())
-            ready = StatusEvent(source="player", type="ready", ts_ns=time.time_ns())
-            self._ps.publish(topics.status(self._robot_id), ready.SerializeToString(), Delivery.RELAX)
         elif self.user_seen:
             self.stop("user left")
 
@@ -89,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
         log.exception("failed to start pub/sub node")
         return 1
 
-    player = Player(ps, args.robot_id, config.WARN_THRESHOLD)
+    player = Player(ps, args.robot_id, classify)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda signum, _: player.stop(signal.Signals(signum).name))
 
@@ -110,6 +112,7 @@ def main(argv: list[str] | None = None) -> int:
             log.error("cloud rejected registration: %s", e.code().name)
             return 1
         threading.Thread(target=hold, args=(stream, player), daemon=True).start()
+        threading.Thread(target=publish_status_every, args=(player, config.PLAYER_STATUS_PERIOD_S), daemon=True).start()
         if not player.done.wait(args.user_join_timeout) and not player.user_seen:
             player.stop("no user joined")
         player.done.wait()
@@ -119,6 +122,11 @@ def main(argv: list[str] | None = None) -> int:
         channel.close()
         ps.close()
     return 0
+
+
+def publish_status_every(player: Player, period_s: float) -> None:
+    while not player.done.wait(period_s):
+        player.publish_status()
 
 
 def hold(stream, player: Player) -> None:

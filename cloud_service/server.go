@@ -21,6 +21,7 @@ type Players interface {
 
 type ServerConfig struct {
 	HeartbeatInterval  time.Duration
+	RegisterTimeout    time.Duration // for the first message on RobotStream and PlayerStream
 	PlayerReadyTimeout time.Duration
 	MeshReadyTimeout   time.Duration
 }
@@ -71,7 +72,7 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 	if err != nil {
 		return err
 	}
-	first, err := stream.Recv()
+	first, err := recvWithin(s.cfg.RegisterTimeout, stream.Recv)
 	if err != nil {
 		return err
 	}
@@ -86,7 +87,6 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 
 	dropped, err := s.registry.Register(robotID, instanceID)
 	if err != nil {
-		_ = stream.Send(&controlv1.CloudDirective{Directive: &controlv1.CloudDirective_RegisterAck{RegisterAck: &controlv1.RegisterRobotAck{ErrorMessage: err.Error()}}})
 		return status.Error(codes.AlreadyExists, err.Error())
 	}
 	s.players.Stop(dropped)
@@ -235,7 +235,7 @@ func (s *Server) startPlayer(ctx context.Context, sessionID string, c *connectin
 }
 
 func (s *Server) PlayerStream(stream controlv1.ControlService_PlayerStreamServer) error {
-	reg, err := stream.Recv()
+	reg, err := recvWithin(s.cfg.RegisterTimeout, stream.Recv)
 	if err != nil {
 		return err
 	}
@@ -270,7 +270,30 @@ func (s *Server) DisconnectFromRobot(ctx context.Context, req *controlv1.Disconn
 		return nil, toStatus(err)
 	}
 	s.endSession(req.RobotId, req.SessionId, "user disconnected")
-	return &controlv1.DisconnectResponse{Success: true}, nil
+	return &controlv1.DisconnectResponse{}, nil
+}
+
+// recvWithin bounds a stream's first Recv. On timeout the handler returns, which cancels
+// the stream and unblocks the Recv left behind.
+func recvWithin[T any](d time.Duration, recv func() (T, error)) (T, error) {
+	type result struct {
+		msg T
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		msg, err := recv()
+		ch <- result{msg, err}
+	}()
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case r := <-ch:
+		return r.msg, r.err
+	case <-timer.C:
+		var zero T
+		return zero, status.Error(codes.DeadlineExceeded, "no registration in time")
+	}
 }
 
 // HandleExpired = callback for robots that fails liveliness sweep check
@@ -308,7 +331,6 @@ func (s *Server) deliverMeshReady(ack *controlv1.MeshReadyAck) {
 
 func (s *Server) registerAck(sessionID string) *controlv1.CloudDirective {
 	return &controlv1.CloudDirective{Directive: &controlv1.CloudDirective_RegisterAck{RegisterAck: &controlv1.RegisterRobotAck{
-		Accepted:            true,
 		HeartbeatIntervalMs: s.cfg.HeartbeatInterval.Milliseconds(),
 		HeartbeatTtlMs:      s.registry.ttl.Milliseconds(), // the registry's lease is the one truth
 		SessionId:           sessionID,

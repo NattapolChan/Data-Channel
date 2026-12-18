@@ -21,6 +21,7 @@ import (
 const (
 	testMeshReadyTimeout = 300 * time.Millisecond
 	testPlayerTimeout    = 300 * time.Millisecond
+	testRegisterTimeout  = 300 * time.Millisecond
 	testTTL              = time.Hour // long, so leases never expire mid-test
 	testStreamTimeout    = 10 * time.Second
 	directiveWait        = 2 * time.Second
@@ -98,6 +99,7 @@ func newHarness(t *testing.T) *harness {
 	players := &fakePlayers{kill: map[string]context.CancelFunc{}}
 	srv := NewServer(NewRegistry(testTTL, time.Now), players, MockAuth{}, ServerConfig{
 		HeartbeatInterval:  HeartbeatInterval,
+		RegisterTimeout:    testRegisterTimeout,
 		PlayerReadyTimeout: testPlayerTimeout,
 		MeshReadyTimeout:   testMeshReadyTimeout,
 	})
@@ -209,7 +211,7 @@ func waitFor(t *testing.T, cond func() bool) {
 func TestRegisterAndList(t *testing.T) {
 	h := newHarness(t)
 	_, ack := h.connectRobot(t, "r1", "a", false)
-	if !ack.Accepted || ack.HeartbeatIntervalMs != HeartbeatInterval.Milliseconds() || ack.HeartbeatTtlMs != testTTL.Milliseconds() || ack.SessionId != "" {
+	if ack.HeartbeatIntervalMs != HeartbeatInterval.Milliseconds() || ack.HeartbeatTtlMs != testTTL.Milliseconds() || ack.SessionId != "" {
 		t.Fatalf("ack %+v", ack)
 	}
 	if got := h.status(t, "r1"); got != controlv1.RobotStatus_ROBOT_STATUS_ONLINE {
@@ -220,11 +222,25 @@ func TestRegisterAndList(t *testing.T) {
 func TestDuplicateRobotRejected(t *testing.T) {
 	h := newHarness(t)
 	h.connectRobot(t, "r1", "a", false)
-	dup, ack := h.connectRobot(t, "r1", "b", false)
-	if ack.Accepted {
-		t.Fatal("duplicate accepted")
-	}
-	wantCode(t, <-dup.done, codes.AlreadyExists)
+	dup, err := h.client.RobotStream(as("r1"))
+	mustNil(t, err)
+	reg := &controlv1.RegisterRobotRequest{RobotId: "r1", InstanceId: "b"}
+	mustNil(t, dup.Send(&controlv1.RobotEvent{Event: &controlv1.RobotEvent_Register{Register: reg}}))
+	_, err = dup.Recv()
+	wantCode(t, err, codes.AlreadyExists)
+}
+
+func TestSilentClientsAreDropped(t *testing.T) {
+	h := newHarness(t)
+	robot, err := h.client.RobotStream(as("r1"))
+	mustNil(t, err)
+	_, err = robot.Recv()
+	wantCode(t, err, codes.DeadlineExceeded)
+
+	player, err := h.client.PlayerStream(context.Background())
+	mustNil(t, err)
+	_, err = player.Recv()
+	wantCode(t, err, codes.DeadlineExceeded)
 }
 
 func TestConnectAndDisconnect(t *testing.T) {
@@ -356,7 +372,7 @@ func TestRobotBlipKeepsSession(t *testing.T) {
 	wantCode(t, err, codes.FailedPrecondition)
 
 	_, ack := h.connectRobot(t, "r1", "a", true)
-	if !ack.Accepted || ack.SessionId != resp.SessionId || h.players.wasStopped(resp.SessionId) || h.status(t, "r1") != controlv1.RobotStatus_ROBOT_STATUS_IN_SESSION {
+	if ack.SessionId != resp.SessionId || h.players.wasStopped(resp.SessionId) || h.status(t, "r1") != controlv1.RobotStatus_ROBOT_STATUS_IN_SESSION {
 		t.Fatal("blip within the lease ended the session")
 	}
 }

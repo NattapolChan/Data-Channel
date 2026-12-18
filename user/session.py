@@ -47,7 +47,10 @@ class UserSession:
         self._ps.publish(topics.command(self._robot_id), cmd.SerializeToString(), Delivery.RELIABLE)
 
     def send_data(self, text: str) -> None:
-        event = StatusEvent(source="user", type="data", detail=text, ts_ns=time.time_ns())
+        self._publish_status("data", text)
+
+    def _publish_status(self, event_type: str, detail: str) -> None:
+        event = StatusEvent(source="user", type=event_type, detail=detail, ts_ns=time.time_ns())
         self._ps.publish(topics.status(self._robot_id), event.SerializeToString(), Delivery.RELIABLE)
 
     def _liveliness_handler(self, role: str, alive_event: threading.Event) -> Callable[[bool], None]:
@@ -56,7 +59,7 @@ class UserSession:
                 alive_event.set()
             else:
                 alive_event.clear()
-                if role == "player":
+                if role == "player" and not self.ended.is_set():  # set first when the user leaves
                     log.warning("session ended: the cloud stopped the player (run `list` for the robot's status)")
                     self.ended.set()
                 else:

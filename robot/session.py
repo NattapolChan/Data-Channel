@@ -25,7 +25,9 @@ class RobotSession:
         self._ps.declare_liveliness(topics.alive(rid, "robot"))
 
     def publish_sensor(self) -> None:
-        sample = SensorData(state=self._robot.read_sensor(), ts_ns=time.time_ns())
+        with self._lock:  # commands change the motors under the same lock
+            state = self._robot.read_sensor()
+        sample = SensorData(state=round(state, 2), ts_ns=time.time_ns())
         self._ps.publish(topics.sensor(self._robot_id), sample.SerializeToString(), Delivery.RELAX)
 
     def end(self) -> None:

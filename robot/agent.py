@@ -12,7 +12,7 @@ from pkg import auth, config
 from pkg.codec import control_pb2 as pb
 from pkg.codec.control_pb2_grpc import ControlServiceStub
 from pkg.pubsub.zenoh_impl import ZenohPubSub
-from robot.jetbot_sim import SimulatedRobot
+from examples.terrain import TerrainRobot
 from robot.session import RobotSession
 
 log = logging.getLogger("robot")
@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                         format=f"%(asctime)s robot[{args.robot_id}] %(message)s")
 
-    agent = RobotAgent(SimulatedRobot(), args.robot_id, args.cloud,
+    agent = RobotAgent(TerrainRobot(), args.robot_id, args.cloud,
                        f"tcp/{args.listen_host}:0", args.advertise_host)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: agent.shutdown())

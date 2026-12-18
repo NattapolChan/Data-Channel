@@ -37,6 +37,7 @@ func main() {
 	})
 	srv := cs.NewServer(registry, players, cs.MockAuth{}, cs.ServerConfig{
 		HeartbeatInterval:  cs.HeartbeatInterval,
+		RegisterTimeout:    cs.RegisterTimeout,
 		PlayerReadyTimeout: cs.PlayerReadyTimeout,
 		MeshReadyTimeout:   cs.MeshReadyTimeout,
 	})

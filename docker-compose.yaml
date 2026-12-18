@@ -24,7 +24,7 @@ services:
     <<: *node
     build: {context: ., target: python}
     image: robotchannel-python
-    entrypoint: ["python", "-m", "user.cli", "--cloud", "cloud:50051"] # extra args: docker compose run --rm user --user-id alice
+    entrypoint: ["python", "-m", "user.cli", "--cloud", "cloud:50051"] # extra args: docker compose run --rm user --user-id user_1
     stdin_open: true
     tty: true
     depends_on: [cloud]

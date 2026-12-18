@@ -28,10 +28,12 @@ See [ARCH.md](ARCH.md) for the full design
 docker compose up --build cloud robot
 
 # 2. In another terminal: the interactive User CLI
-docker compose run --rm user --user-id alice
+docker compose run --rm user --user-id user_1
 ```
 
-**Full demo:** [EXAMPLE.md](EXAMPLE.md) walks through five terminals (Cloud, Player, robot, operator, its log), with the output each shows. Without Docker and with no typing: `make cloud && scripts/demo.sh`.
+**Demos** ([EXAMPLE.md](EXAMPLE.md)):
+- A. Interactive: five terminals (Cloud, Player, robot, operator, log), each through docker
+- B. No-Input closed loop: `make cloud && scripts/demo.sh`
 
 The robot and Player logic in `examples/terrain.py` is a stand-in (terrain height under a robot on a track, a threshold "model"); the system is the data channel around it.
 
@@ -66,7 +68,7 @@ recv robot/r1/command {"command": "forward", "speed": 0.5, "session_token": "...
 
 To type commands without the log stream in the way, send stderr to a file and `tail -f` it in another terminal (see [EXAMPLE.md](EXAMPLE.md)):
 ```bash
-docker compose run --rm -T user --user-id alice 2> alice.log   # or: python3 -m user.cli --user-id alice 2> alice.log
+docker compose run --rm -T user --user-id user_1 2> user_1.log   # or: python3 -m user.cli --user-id user_1 2> user_1.log
 ```
 
 ## Running each part separately (no Docker)
@@ -87,7 +89,7 @@ Each in its own terminal, from the repo root:
 python3 -m robot.agent --robot-id r1 --cloud 127.0.0.1:50051 --advertise-host 127.0.0.1
 
 # User
-python3 -m user.cli --user-id alice --cloud 127.0.0.1:50051
+python3 -m user.cli --user-id user_1 --cloud 127.0.0.1:50051
 ```
 
 `--advertise-host` is the address other nodes dial to reach this one. To run on separate machines, set it to each machine's reachable IP.
