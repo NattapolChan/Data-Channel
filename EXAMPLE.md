@@ -52,7 +52,7 @@ user[user_1] recv robot/r1/processed {"state": 28.59, "status": "normal"}
 user[user_1] recv robot/r1/processed {"state": 30.85, "status": "warning"}
 ```
 
-#### Player -> User in `robot/{robot_id}/processed` to tell it to back down:
+#### Player -> User in `robot/{robot_id}/processed`:
 ```text
 >>> operator: stop
 >>> operator: backward 0.5
@@ -134,19 +134,7 @@ r1	ONLINE	last heartbeat 0.7s ago
 - **Player log:** `exiting: SIGTERM`
 - **Robot log:** `left mesh for session b511...: user disconnected`
 
-## C. Failure handling
-
-Continue with the terminals from B:
-
-| Failure | Try this | What happens |
-|---|---|---|
-| Robot not found | `connect r9` | User prompt: `error: NOT_FOUND: robot not found or offline` |
-| Robot already in use | While user_1 is connected, in a new terminal: `docker compose run --rm user --user-id user_2`, then `connect r1` | `error: FAILED_PRECONDITION: robot is busy with another session` |
-| Duplicate robot | In a new terminal: `docker compose run --rm robot` | `registration rejected: robot already registered by a live instance` |
-| User crashes | `connect r1`, `forward 0.5`, then in a new terminal: `docker kill $(docker ps -qf name=user-run)` | Within 3s, Robot log: `lost the user, stopping robot`. Player log: `exiting: user left`. Start terminal 4 again to continue |
-| Robot shuts down | `connect r1`, then Ctrl-C in the Robot log | User prompt: `session ended by the cloud`, and `list` shows `OFFLINE` |
-
-We can simulate network drop to cuts the robot's network while in session, then prints what each node logged:
+We can also simulate network drop to cuts the robot's network while in session:
 ```bash
 scripts/outage.sh 1   # short: the session continues
 scripts/outage.sh 8   # long: the robot stops by itself, the Cloud ends the session, and the robot has to register again
