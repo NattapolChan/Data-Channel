@@ -170,7 +170,7 @@ With added emulated network link, the additional latency from the implementation
 - Network drops: a session survives a short drop (1s in our Docker tests). A longer one ends it, and the robot registers again when the network is back. Move commands that arrive late are rejected.
 - Cleanup: Player gets `SIGTERM`, then `SIGKILL` after `StopTimeout`.
 
-All cases are in the [failure table](ARCH.md#5-failure-handling). To try them, see [EXAMPLE.md](EXAMPLE.md#c-failure-handling).
+All cases are in the [failure table](ARCH.md#5-failure-handling).
 
 ## Security
 
