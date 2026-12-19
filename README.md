@@ -4,6 +4,7 @@ A real-time, 3-node P2P data channel between:
 1. **Robot** (edge simulator)
 2. **Player** (cloud worker spawned per session)
 3. **User** (operator CLI).
+
 Managed by a Go **Cloud Service** (control plane).
 
 Architecture diagram:
@@ -42,7 +43,7 @@ docker compose run --rm user --user-id user_1
 **Demos** ([EXAMPLE.md](EXAMPLE.md)):
 We have two example demos:
 - A. Scripted: one terminal, no input needed, `make proto cloud && scripts/demo.sh`
-- B. Interactive: you are the operator, with five terminals (Cloud, Player, robot, user prompt, user log) through docker
+- B. Interactive: manual User CLI input, with five terminals (Cloud, Player, robot, user prompt, user log) through docker. See [EXAMPLE.md](EXAMPLE.md) for step-by-step.
 
 Both use the mock robot and Player logic in `examples/terrain.py`. The core knows only the robot interface defined in `pkg/plugin.py`.
 
@@ -115,7 +116,8 @@ python3 -m pytest tests/e2e           # real Go cloud + robot + CLI processes: f
 
 ```bash
 # Simulate Network Drop (uses tc netem in the robot container)
-scripts/outage.sh 2.5
+scripts/outage.sh 1   # the session continues
+scripts/outage.sh 8   # the session ends, and the robot registers again
 
 # Data-plane latency. Tested with both local and through emulated link. 
 make bench
@@ -135,27 +137,48 @@ Benchmark with `make bench`. The reported number is one way latency, following [
 - bare Zenoh: the same Zenoh config as our nodes
 - our e2e implementation: PubSub interface + Protobuf + logging message
 
-Each cell is p50 / p99 (p99 only with 100+ samples). Both tables come from one run of `make bench LINK="delay 25ms 5ms rate 20mbit loss 1%"`.
-
+Each cell is the median p50 / p99.
 Local:
 
-| payload | raw TCP | bare Zenoh | ours (without log) | ours |
+| payload | raw TCP | bare Zenoh | ours, log off | ours |
 |---|---|---|---|---|
-| 64 B | 26 / 44 us | 106 / 181 us | 117 / 174 us | 147 / 308 us |
-| 1 KiB | 27 / 43 us | 106 / 279 us | 118 / 160 us | 150 / 219 us |
-| 64 KiB | 63 / 91 us | 149 / 241 us | 232 / 357 us | 409 / 573 us |
-| 1 MiB | 568 / 1124 us | 1.1 / 2.6 ms | 3.4 / 7.4 ms | 6.7 / 9.9 ms |
+| 64 B | 13 / 97 us | 106 / 518 us | 116  / 167 us | 146 / 230 us |
+| 1 KiB | 14 / 47 us | 116 / 697 us | 119 / 247 us | 155 / 762 us |
+| 64 KiB | 62 / 107 us | 151 / 318 us | 233 / 409 us | 417 / 703 us |
+| 1 MiB | 575 / 1577 us | 1.1 / 2.2 ms | 3.6 / 11.1 ms | 6.9 / 10.3 ms |
 
-With emulated link (model ~4G network) (configured `tc netem`: 25 ms with stdev = 5 ms, 20 Mbps, 1% loss):
+Emulated link (~4G Wifi) (`tc netem`, each way: 25 ms with 5 ms jitter, 20 Mbit/s):
 
-| payload | raw TCP | bare Zenoh | ours (without log) | ours |
+| payload | raw TCP | bare Zenoh | ours, log off | ours |
 |---|---|---|---|---|
-| 64 B | 26.0 / 155.1 ms | 26.8 / 158.2 ms | 26.9 / 154.8 ms | 27.4 / 33.1 ms |
-| 1 KiB | 27.3 / 156.6 ms | 27.4 / 157.8 ms | 27.1 / 155.9 ms | 27.1 / 154.6 ms |
-| 64 KiB | 196.7 ms | 202.7 ms | 146.1 ms | 146.1 ms |
-| 1 MiB | 2503.9 ms | 2700.6 ms | 2785.7 ms | 2448.9 ms |
+| 64 B | 25.8 / 30.1 ms | 26.6 / 31.8 ms | 27.5  / 32.0 ms | 27.4 / 32.6 ms |
+| 1 KiB | 26.6 / 44.6 ms | 27.0 / 40.8 ms | 27.3 / 33.7 ms | 27.1 / 32.8 ms |
+| 64 KiB | 56.0  ms | 56.4  ms | 56.4 ms | 57.2 ms |
+| 1 MiB | 733.4 ms | 739.9  ms | 733.5 ms | 755.6  ms |
 
-With real network delay, latency overhead in implementation are negligible.
+With added emulated network link, the latency from the iplementation is small compared to the network delay limit itself.
+
+## Scalability
+
+- Each robot has its own topics (`robot/{id}/...`), and each session has its own Player and its own triangle, so sessions don't share traffic. The Go Cloud only carries control messages.
+- For scaling up, we need to run each Player in its own Kubernetes Pod, and move the registry to a shared store (e.g., etcd) so there can be more than one Cloud ([ARCH.md](ARCH.md#8-future)).
+
+## Error handling and resource management
+
+- Failed connect: every step has a timeout. If the Player or the robot fails, the User gets an error, the Player is stopped, and the robot is free again.
+- Crashes: the robot stops its motors by itself when it loses the User. The Cloud ends the session and stops the Player, so no process is left leaking resource.
+- Network drops: a session survives a short drop (1s in our Docker tests). A longer one ends it, and the robot registers again when the network is back. Move commands that arrive late are rejected.
+- Cleanup: Player gets `SIGTERM`, then `SIGKILL` after `StopTimeout`.
+
+All cases are in the [failure table](ARCH.md#5-failure-handling). To try them, see [EXAMPLE.md](EXAMPLE.md#c-failure-handling).
+
+## Security
+
+- Every gRPC call needs a bearer token, and a robot can only register as itself. The token check now is a mock (`MockAuth`) behind the `Authenticator` interface.
+- Each one has a token, and the robot rejects commands without it. Each Player registers with its own one-time token.
+- Right now gRPC and Zenoh are not encrypted, so this needs a trusted network. We need to add TLS on both gRPC and Zenoh.
+
+More in [ARCH.md](ARCH.md#6-security).
 
 ## Repository layout
 
@@ -163,7 +186,7 @@ With real network delay, latency overhead in implementation are negligible.
 .
 ├── cloud_service/   # Go control plane (gRPC server, registry, PlayerManager) + player.py process
 ├── robot/           # robot edge process: control stream, session (token, stale check, deadman)
-├── examples/        # stand-in robot (JetBot-style API) and Player model; swap for real ones
+├── examples/        # stand-in robot (JetBot-style API) and Player model; swap here for real ones
 ├── user/            # operator CLI
 ├── pkg/             # shared logic: PubSub interface, config, auth
 ├── proto/           # control.proto (gRPC) and messages.proto (data plane)
@@ -179,5 +202,6 @@ Only `examples/` and `MockAuth` are mocks, and the core never imports `examples/
 
 - One user per robot at a time: only that user gets the `session_token`, so only it can command the robot, and it forms the triangle with a Player spawned by the Cloud. A second user `connect` to the same robot is refused (`FAILED_PRECONDITION`).
 - Player process should exist only with active sessions so it is not leaking. A Player is spawned when a User connects to an `ONLINE` robot, and the session ends automatically when the User disconnects, the User's Zenoh liveliness drops, the Player can't reach the Robot for `ROBOT_LOSS_GRACE_S`, or the Robot went `OFFLINE`.
-- Since network can drop, we should not force session to goes out and be cleaned up right away, we keep the session open up until keepalive limits.
+- Since the network can drop, a session is not ended right away. It stays open until the robot's heartbeat lease (`HeartbeatTTL`) runs out.
 - Multi-host deployments assume clocks are already synced via NTP. Heartbeat leases and liveliness timeouts use local timers, but message timestamps (`ts_ns`) and rejecting stale commands, have to compare with clocks across machines.
+- Messages are small. Large streaming data, such as images frames, would need their own separate topic.

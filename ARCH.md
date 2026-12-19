@@ -68,7 +68,7 @@ Registry entries maintain `robot_id` under one mutex. Each robot process generat
 - An OFFLINE robot is dropped from the registry after `OfflineRetention`, so the registry doesn't grow with every robot id ever seen.
 - We add `CONNECTING` state to avoid lock contention in the registry.
 
-### Three liveness signals, three questions
+### Three liveness signals
 | Signal | Between | Check |
 |---|---|---|
 | gRPC keepalive | adjacent TCP hops | "this connection is dead?" |
@@ -86,18 +86,19 @@ Registry entries maintain `robot_id` under one mutex. Each robot process generat
 
 Any failure during connection revert everything back and delete the session
 
-
-## 5. Failure Handlings (some examples)
-| Cases | Detection | Recovery / Response / Protection |
+## 5. Failure handling
+| Failure | Detection | What happens |
 |---|---|---|
-| User crashes | Robot and Player: `alive/user` drops | Robot stops. Player exits -> `PlayerStream` ends -> Cloud ends the session -> robot leaves the P2P session, state changes from IN_SESSION -> ONLINE. |
-| Player crashes | Cloud: `PlayerStream` ends | Cloud ends the session. User sees `alive/player` drop and leaves the session |
-| Robot disconnects / loses power | Cloud: TTL lease expires | robot state in the Cloud's registry -> OFFLINE, Player stop, User sees Robot and Player liveness drop. |
-| Robot <-> Player link down (both still reach the Cloud) | Player: `alive/robot` drops | Zenoh redials. If the robot isn't back within `ROBOT_LOSS_GRACE_S`, the Player exits and the Cloud ends the session. |
-| Robot cut off from the Cloud > TTL | Cloud: TTL lease expires. Robot: watchdog timeout | Cloud: OFFLINE + stop Player. Robot: disconnect the P2P session and stops. |
-| Robot reconnects, but Cloud already removed the session | Robot: comparing `RegisterRobotAck.session_id` with new session id | robot disconnect the stale P2P session. |
-| Command delayed by TCP retransmission (after recover from outage) | Robot: `ts_ns` older than `MAX_COMMAND_AGE_S`| reject the commands |
-| Cloud crashes | Everyone: lost grpc liveness check | Registry is in memory: all sessions end, robots re-register when returns. |
+| Robot not found, or already in a session | Cloud registry | `connect` is refused |
+| Second robot with the same id | Cloud: another `instance_id` holds the lease | The new registration is rejected |
+| Player fails to start | fail to register within `StepTimeout` | `connect` returns an error, the robot is back to `ONLINE` state |
+| Player crashes | Cloud: `PlayerStream` ends | Robot stops, the session ends, the robot is `ONLINE` again |
+| User crashes | Robot and Player: Zenoh liveliness | Robot stops, the Player exits, the robot is `ONLINE` again |
+| Robot crashes or unresponsive for > `HeartbeatTTL` | Cloud: no heartbeat from robot | Robot is `OFFLINE`, the Player is stopped, the User is notified. |
+| Connection between robot and Cloud drop | Robot: gRPC keepalive | Robot reconnects with the same `instance_id` and the session continues |
+| Robot <-> Player link down | Player: Zenoh liveliness | The session ends if it isn't back within `ROBOT_LOSS_GRACE_S` |
+| Command arrives late (may be retransmitted after TCP drop) | Robot: `ts_ns` older than `MAX_COMMAND_AGE_S` | Moves are rejected (stale). |
+| Cloud crashes | Everyone: gRPC stream ends | Its state is in memory, so all sessions end and robots stop. They have to register again when Cloud returns |
 
 ## 6. Security
 - User + Robot Identity: every gRPC call carries `authorization: Bearer <token>`, checked by the Cloud `Authenticator`. `MockAuth` now use the token as the caller id (mocked), and a robot may only register as itself.
