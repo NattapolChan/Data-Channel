@@ -6,7 +6,7 @@ A real-time, 3-node P2P data channel between:
 3. **User** (operator CLI).
 Managed by a Go **Cloud Service** (control plane).
 
-Architecture Diagrams is as follow:
+Architecture diagram:
 
 ```text
             gRPC (control plane)               gRPC (control plane)
@@ -24,7 +24,7 @@ Architecture Diagrams is as follow:
 
 1. When robot starts, it registers with the Cloud, then sends a heartbeat every `HeartbeatInterval`. The Cloud keeps the connection open and tracks the robot's status: `ONLINE`, `CONNECTING`, `IN_SESSION`, or `OFFLINE` after `HeartbeatTTL` without a heartbeat.
 2. User connected to Cloud can `list` to show the robots, and `connect <robot_id>` to request the Cloud for a connection session to the robots.
-3. The Cloud then spanws a Player for the session. Player opens its own pub/sub server (a Zenoh peer) and reports its address to the Cloud.
+3. The Cloud then spawns a Player for the session. Player opens its own pub/sub server (a Zenoh peer) and reports its address to the Cloud.
 4. The robot and the User join the pub/sub p2p mesh. The Cloud sends the Player's address to the robot, which opens its own pub/sub server and connects to the Player. The User then gets both addresses, opens its own, and connects to both.
 5. Each one publishes and subscribes directly to the peers. This data never passes through the Go Cloud.
 
@@ -172,6 +172,8 @@ With real network delay, latency overhead in implementation are negligible.
 ├── tests/           # unit/, integration/, e2e/ (Go tests sit next to the Go code)
 └── docker-compose.yaml
 ```
+
+Only `examples/` and `MockAuth` are mocks, and the core never imports `examples/`. How the parts are kept separate: [ARCH.md](ARCH.md#code-separation).
 
 ## Assumptions
 

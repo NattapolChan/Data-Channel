@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	cs "github.com/NattapolChan/GeneralRobotics-TakeHome/cloud_service"
-	controlv1 "github.com/NattapolChan/GeneralRobotics-TakeHome/gen/go/control/v1"
+	cs "github.com/NattapolChan/Data-Channel/cloud_service"
+	controlv1 "github.com/NattapolChan/Data-Channel/gen/go/control/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
 )
@@ -33,16 +33,11 @@ func main() {
 		Dir:           *playerDir,
 		CloudAddr:     fmt.Sprintf("127.0.0.1:%d", lis.Addr().(*net.TCPAddr).Port), // local subprocesses
 		AdvertiseHost: *advertiseHost,
-		StopTimeout:   cs.PlayerStopTimeout,
+		StopTimeout:   cs.StopTimeout,
 	})
-	srv := cs.NewServer(registry, players, cs.MockAuth{}, cs.ServerConfig{
-		HeartbeatInterval:  cs.HeartbeatInterval,
-		RegisterTimeout:    cs.RegisterTimeout,
-		PlayerReadyTimeout: cs.PlayerReadyTimeout,
-		MeshReadyTimeout:   cs.MeshReadyTimeout,
-	})
+	srv := cs.NewServer(registry, players, cs.MockAuth{}, cs.StepTimeout)
 	gs := grpc.NewServer(
-		grpc.KeepaliveParams(keepalive.ServerParameters{Time: cs.KeepaliveTime, Timeout: cs.KeepaliveTimeout}),
+		grpc.KeepaliveParams(keepalive.ServerParameters{Time: cs.HeartbeatTTL, Timeout: cs.HeartbeatTTL}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: cs.KeepaliveMinTime, PermitWithoutStream: true}),
 	)
 	controlv1.RegisterControlServiceServer(gs, srv)
@@ -76,7 +71,7 @@ func shutdown(gs *grpc.Server) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(cs.ShutdownTimeout):
+	case <-time.After(cs.StopTimeout):
 		gs.Stop()
 	}
 }

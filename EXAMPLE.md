@@ -16,7 +16,7 @@ Every node logs each message it receives as `<node>[<id>] recv <topic> <message>
 
 There are two ways to run it:
 - [A. Scripted](#a-scripted-demo-one-terminal): one command, all logs in one terminal
-- [B. Interactive](#b-interactive-demo-docker-five-terminals): you are the operator, in Docker
+- [B. Interactive](#b-interactive-demo-docker-need-five-terminals): you are the operator, in Docker
 
 ## A. Scripted demo (one terminal)
 

@@ -2,7 +2,7 @@
 
 ## Design Rules
 1. No shared Cloud lock during network I/O
-2. Every wait is bounded: Player start and triangle mesh setup have timeouts. A stream must register within `RegisterTimeout`.
+2. Every wait is bounded: registering, starting a Player and joining the triangle each get at most `StepTimeout`.
 3. TTL Leases for active session: Robot liveness and session are TTL leases, so a crashed session will eventually get cleaned up.
 4. One owner per resource: The Cloud owns sessions and Players. On every connect or reconnect `RegisterRobotAck.session_id` tells the robot which session the Cloud holds.
 
@@ -37,6 +37,11 @@ Every node in data-plane connects only to the endpoint the Cloud assigns. We ass
 
 We use Go for the control-plane (better concurrency control, strict type), Python for the data-plane (official Zenoh bindings).
 
+### Code separation
+- gRPC (`proto/control.proto`) isolates Go Cloud (robots, sessions, Player processes) from the Python data-plane. The two parts are not tightly coupled. The Go code has no Zenoh and cannot see sensor data or commands.
+- Robot, Player and User never import each other. They share only `pkg/`.
+- Mocked scenario: robot, terrain and Player's check (`examples/terrain.py`), and authentication (`MockAuth` in `cloud_service/auth.go`, behind the `Authenticator` interface).
+
 ## 3. Robot Registration and Liveness
 Registry entries maintain `robot_id` under one mutex. Each robot process generates a UUID `instance_id` at startup, which we can distinguish a reconnect session from a duplicate session.
 
@@ -56,7 +61,7 @@ Registry entries maintain `robot_id` under one mutex. Each robot process generat
                Disconnect / Player exit ──> [ONLINE] (stop Player)
 ```
 
-- TTL and leases exact numbers are in `cloud_service/config.go`
+- TTL and leases exact numbers are in `cloud_service/config.go`.
 - The robot holds one `RobotStream` each and sends a heartbeat every `HeartbeatInterval` seconds.
 - The Cloud lease is `HeartbeatTTL`. A sweeper marks robots OFFLINE every `SweepInterval`.
 - A clean close marks the robot OFFLINE immediately without waiting for the TTL.

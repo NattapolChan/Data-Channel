@@ -1,4 +1,4 @@
-module github.com/NattapolChan/GeneralRobotics-TakeHome
+module github.com/NattapolChan/Data-Channel
 
 go 1.26.3
 

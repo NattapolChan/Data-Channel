@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	controlv1 "github.com/NattapolChan/GeneralRobotics-TakeHome/gen/go/control/v1"
+	controlv1 "github.com/NattapolChan/Data-Channel/gen/go/control/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -19,19 +19,12 @@ type Players interface {
 	Stop(sessionID string)
 }
 
-type ServerConfig struct {
-	HeartbeatInterval  time.Duration
-	RegisterTimeout    time.Duration // for the first message on RobotStream and PlayerStream
-	PlayerReadyTimeout time.Duration
-	MeshReadyTimeout   time.Duration
-}
-
 type Server struct {
 	controlv1.UnimplementedControlServiceServer
-	registry *Registry
-	players  Players
-	auth     Authenticator
-	cfg      ServerConfig
+	registry    *Registry
+	players     Players
+	auth        Authenticator
+	stepTimeout time.Duration
 
 	mu         sync.Mutex
 	streams    map[string]*robotStream // robotID -> its open RobotStream
@@ -56,14 +49,14 @@ func (rs *robotStream) send(d *controlv1.CloudDirective) error {
 	return rs.stream.Send(d)
 }
 
-func NewServer(registry *Registry, players Players, auth Authenticator, cfg ServerConfig) *Server {
+func NewServer(registry *Registry, players Players, auth Authenticator, stepTimeout time.Duration) *Server {
 	return &Server{
-		registry:   registry,
-		players:    players,
-		auth:       auth,
-		cfg:        cfg,
-		streams:    map[string]*robotStream{},
-		connecting: map[string]*connecting{},
+		registry:    registry,
+		players:     players,
+		auth:        auth,
+		stepTimeout: stepTimeout,
+		streams:     map[string]*robotStream{},
+		connecting:  map[string]*connecting{},
 	}
 }
 
@@ -72,7 +65,7 @@ func (s *Server) RobotStream(stream controlv1.ControlService_RobotStreamServer) 
 	if err != nil {
 		return err
 	}
-	first, err := recvWithin(s.cfg.RegisterTimeout, stream.Recv)
+	first, err := recvWithin(s.stepTimeout, stream.Recv)
 	if err != nil {
 		return err
 	}
@@ -188,7 +181,7 @@ func (s *Server) ConnectToRobot(ctx context.Context, req *controlv1.ConnectToRob
 		return nil, status.Errorf(codes.Unavailable, "send start mesh: %v", err)
 	}
 
-	timer := time.NewTimer(s.cfg.MeshReadyTimeout)
+	timer := time.NewTimer(s.stepTimeout)
 	defer timer.Stop()
 	var ready *controlv1.MeshReadyAck
 	select {
@@ -220,7 +213,7 @@ func (s *Server) startPlayer(ctx context.Context, sessionID string, c *connectin
 	if err != nil {
 		return "", status.Errorf(codes.Internal, "start player: %v", err)
 	}
-	timer := time.NewTimer(s.cfg.PlayerReadyTimeout)
+	timer := time.NewTimer(s.stepTimeout)
 	defer timer.Stop()
 	select {
 	case ep := <-c.playerReady:
@@ -235,7 +228,7 @@ func (s *Server) startPlayer(ctx context.Context, sessionID string, c *connectin
 }
 
 func (s *Server) PlayerStream(stream controlv1.ControlService_PlayerStreamServer) error {
-	reg, err := recvWithin(s.cfg.RegisterTimeout, stream.Recv)
+	reg, err := recvWithin(s.stepTimeout, stream.Recv)
 	if err != nil {
 		return err
 	}
@@ -331,7 +324,7 @@ func (s *Server) deliverMeshReady(ack *controlv1.MeshReadyAck) {
 
 func (s *Server) registerAck(sessionID string) *controlv1.CloudDirective {
 	return &controlv1.CloudDirective{Directive: &controlv1.CloudDirective_RegisterAck{RegisterAck: &controlv1.RegisterRobotAck{
-		HeartbeatIntervalMs: s.cfg.HeartbeatInterval.Milliseconds(),
+		HeartbeatIntervalMs: HeartbeatInterval.Milliseconds(),
 		HeartbeatTtlMs:      s.registry.ttl.Milliseconds(), // the registry's lease is the one truth
 		SessionId:           sessionID,
 	}}}

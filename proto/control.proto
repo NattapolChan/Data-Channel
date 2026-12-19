@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package robotchannel.v1;
 
-option go_package = "github.com/NattapolChan/GeneralRobotics-TakeHome/gen/go/control/v1;controlv1";
+option go_package = "github.com/NattapolChan/Data-Channel/gen/go/control/v1;controlv1";
 
 service ControlService {
   // Bidirectional stream: for registration, heartbeats, and mesh directives.

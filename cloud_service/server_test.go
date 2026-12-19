@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	controlv1 "github.com/NattapolChan/GeneralRobotics-TakeHome/gen/go/control/v1"
+	controlv1 "github.com/NattapolChan/Data-Channel/gen/go/control/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -19,14 +19,12 @@ import (
 )
 
 const (
-	testMeshReadyTimeout = 300 * time.Millisecond
-	testPlayerTimeout    = 300 * time.Millisecond
-	testRegisterTimeout  = 300 * time.Millisecond
-	testTTL              = time.Hour // long, so leases never expire mid-test
-	testStreamTimeout    = 10 * time.Second
-	directiveWait        = 2 * time.Second
-	fakePlayerEP         = "tcp/player:1"
-	fakeRobotEP          = "tcp/robot:2"
+	testStepTimeout   = 300 * time.Millisecond
+	testTTL           = time.Hour // long, so leases never expire mid-test
+	testStreamTimeout = 10 * time.Second
+	directiveWait     = 2 * time.Second
+	fakePlayerEP      = "tcp/player:1"
+	fakeRobotEP       = "tcp/robot:2"
 )
 
 const testUser = "u1"
@@ -97,12 +95,7 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	players := &fakePlayers{kill: map[string]context.CancelFunc{}}
-	srv := NewServer(NewRegistry(testTTL, testTTL, time.Now), players, MockAuth{}, ServerConfig{
-		HeartbeatInterval:  HeartbeatInterval,
-		RegisterTimeout:    testRegisterTimeout,
-		PlayerReadyTimeout: testPlayerTimeout,
-		MeshReadyTimeout:   testMeshReadyTimeout,
-	})
+	srv := NewServer(NewRegistry(testTTL, testTTL, time.Now), players, MockAuth{}, testStepTimeout)
 	lis := bufconn.Listen(1 << 20)
 	gs := grpc.NewServer()
 	controlv1.RegisterControlServiceServer(gs, srv)
