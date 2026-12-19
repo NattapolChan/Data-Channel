@@ -156,7 +156,7 @@ Emulated link (~4G Wifi) (`tc netem`, each way: 25 ms with 5 ms jitter, 20 Mbit/
 | 64 KiB | 56.0  ms | 56.4  ms | 56.4 ms | 57.2 ms |
 | 1 MiB | 733.4 ms | 739.9  ms | 733.5 ms | 755.6  ms |
 
-With added emulated network link, the latency from the iplementation is small compared to the network delay limit itself.
+With added emulated network link, the additional latency from the implementation is small compared to the network delay limit itself.
 
 ## Scalability
 
