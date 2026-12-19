@@ -68,13 +68,6 @@ Registry entries maintain `robot_id` under one mutex. Each robot process generat
 - An OFFLINE robot is dropped from the registry after `OfflineRetention`, so the registry doesn't grow with every robot id ever seen.
 - We add `CONNECTING` state to avoid lock contention in the registry.
 
-### Three liveness signals
-| Signal | Between | Check |
-|---|---|---|
-| gRPC keepalive | adjacent TCP hops | "this connection is dead?" |
-| Heartbeat lease | Robot -> Cloud | "this robot alive and still own the session?" |
-| Zenoh liveliness tokens | peers in a session | "is the session peer still online?" |
-
 ## 4. Connection Sequence
 1. User -> Cloud: `ConnectToRobot(robot_id)`
 2. Cloud: ONLINE -> CONNECTING and spawns a Player process
