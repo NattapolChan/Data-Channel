@@ -45,7 +45,7 @@ async def fake_robot(stub, rid: str, registered: list, late: list, stop: asyncio
     while not stop.is_set():
         await asyncio.sleep(max(0.0, next_at - time.monotonic()))
         late.append(time.monotonic() - next_at)
-        await outbox.put(pb.RobotEvent(heartbeat=pb.Heartbeat(timestamp_ns=time.time_ns())))
+        await outbox.put(pb.RobotEvent(heartbeat=pb.Heartbeat()))
         next_at += interval
     await outbox.put(None)
     call.cancel()

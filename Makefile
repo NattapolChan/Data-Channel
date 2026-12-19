@@ -24,5 +24,12 @@ test-go: proto-go
 cloud: proto-go
 	go build -o bin/cloud ./cloud_service/cmd/cloud
 
-bench: proto-py
-	$(PYTHON) -m bench.latency
+# using tc netem to emulate network across machine
+LINK ?= delay 25ms 5ms rate 20mbit
+BENCH := docker compose run --rm --no-deps -T --entrypoint sh robot -c
+
+bench:
+	docker compose build robot
+	$(BENCH) "python -m bench.latency"
+	$(BENCH) "ip link set lo mtu 1500 && tc qdisc add dev lo root netem $(LINK) && \
+		python -m bench.latency --label 'emulated link, each way $(LINK)'"

@@ -10,6 +10,8 @@ MOVES = ("forward", "backward", "left", "right")
 
 
 def log_received(log: logging.Logger, topic: str, msg: Message) -> None:
+    if not log.isEnabledFor(logging.INFO):
+        return  # the JSON below costs more than the rest of the receive path
     latency = ""
     if isinstance(msg, (SensorData, ProcessedData)):  # ts_ns is the robot's sample time
         latency = f" latency={(time.time_ns() - msg.ts_ns) / 1e6:.2f}ms"

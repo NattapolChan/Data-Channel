@@ -113,7 +113,7 @@ python3 -m pytest tests/e2e           # real Go cloud + robot + CLI processes: f
 # Simulate Network Drop (uses tc netem in the robot container)
 scripts/outage.sh 2.5
 
-# Data-plane latency benchmark
+# Data-plane latency. Tested with both local and through emulated link. 
 make bench
 
 # Concurrent test, N robots + N users connecting at the same time
@@ -122,6 +122,34 @@ python3 -m bench.scale --sessions 5,10,25,50
 # Control plane only: thousands of heartbeating robots against one Cloud
 python3 -m bench.control_load --robots 1000,5000,10000
 ```
+
+## Latency benchmark (Data Plane side)
+
+Benchmark with `make bench`. The reported number is one way latency, following [Zenoh paper](https://arxiv.org/pdf/2303.09419). We compare:
+- TCP: the network and Python
+- bare Zenoh: the same Zenoh config as our nodes
+- our e2e implementation: PubSub interface + Protobuf + logging message
+
+Each cell is p50  / p99.
+
+>> `make bench`
+| payload | raw TCP | bare Zenoh | ours (without log) | ours |
+|---|---|---|---|
+| 64 B | 26 / 39 us | 108 / 156 us | 117 / 174 us |  144 / 216 us |
+| 1 KiB | 27 / 41 us | 108 / 151 us | 118 / 160 us | 148 / 215 us |
+| 64 KiB | 63 / 83 us | 150 / 340 us | 232 / 357 us | 414 / 578 us |
+| 1 MiB | 552 / 1463 us | 1.1 / 1.7 ms | 3.4 / 7.4 ms | 6.7 / 8.7 ms |
+
+With emulated link (model ~4G network) (configured `tc netem`: 25 ms with stdev = 5 ms with 20 Mbps):
+>> `make bench LINK="delay 25ms 5ms rate 20mbit loss 1%"`
+| payload | raw TCP | bare Zenoh | ours |
+|---|---|---|---|
+| 64 B | 27.4 / 33.3 ms | 27.6 / 34.7 ms | 28.4 / 35.3 ms |
+| 1 KiB | 27.8 / 34.6 ms | 27.4 / 34.3 ms | 28.4 / 34.9 ms |
+| 64 KiB | 55.9 ms | 56.4 ms | 56.6 ms |
+| 1 MiB | 754.0 ms | 731.9 ms | 764.4 ms |
+
+With real network delay, latency overhead in implementation will be negligible.
 
 ## Repository layout
 
