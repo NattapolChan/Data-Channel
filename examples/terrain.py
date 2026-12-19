@@ -1,5 +1,5 @@
 """
-Example robot and model, Example case B. scenario
+Example robot and model for the demos in EXAMPLE.md
 """
 import logging
 import math

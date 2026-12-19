@@ -20,7 +20,15 @@ Architecture Diagrams is as follow:
                   (data-plane triangle, Protobuf over Zenoh)
 ```
 
-See [ARCH.md](ARCH.md) for the full design
+## Mechanism
+
+1. When robot starts, it registers with the Cloud, then sends a heartbeat every `HeartbeatInterval`. The Cloud keeps the connection open and tracks the robot's status: `ONLINE`, `CONNECTING`, `IN_SESSION`, or `OFFLINE` after `HeartbeatTTL` without a heartbeat.
+2. User connected to Cloud can `list` to show the robots, and `connect <robot_id>` to request the Cloud for a connection session to the robots.
+3. The Cloud then spanws a Player for the session. Player opens its own pub/sub server (a Zenoh peer) and reports its address to the Cloud.
+4. The robot and the User join the pub/sub p2p mesh. The Cloud sends the Player's address to the robot, which opens its own pub/sub server and connects to the Player. The User then gets both addresses, opens its own, and connects to both.
+5. Each one publishes and subscribes directly to the peers. This data never passes through the Go Cloud.
+
+Topics and payloads are in the [message spec](ARCH.md#message-spec), and the full design is in [ARCH.md](ARCH.md).
 
 ## Quick start (Docker)
 ```bash
@@ -33,10 +41,10 @@ docker compose run --rm user --user-id user_1
 
 **Demos** ([EXAMPLE.md](EXAMPLE.md)):
 We have two example demos:
-- A. Interactive: we need five terminals (Cloud, Player, robot, operator, log), each through docker
-- B. No-Input closed loop: `make cloud && scripts/demo.sh`
+- A. Scripted: one terminal, no input needed, `make proto cloud && scripts/demo.sh`
+- B. Interactive: you are the operator, with five terminals (Cloud, Player, robot, user prompt, user log) through docker
 
-The robot and Player logic in `examples/terrain.py` is for example case B. The core knows only the robot interface defined in `pkg/plugin.py`.
+Both use the mock robot and Player logic in `examples/terrain.py`. The core knows only the robot interface defined in `pkg/plugin.py`.
 
 User CLI commands:
 | Command | Description |

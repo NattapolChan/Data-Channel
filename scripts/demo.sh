@@ -1,6 +1,6 @@
 #!/bin/bash
 # No-input demo on this machine: Cloud, robot r1 and a scripted operator, all logs in one timeline.
-#   make cloud && scripts/demo.sh        (PYTHON=... to pick the interpreter)
+#   make proto cloud && scripts/demo.sh        (PYTHON=... to pick the interpreter)
 set -u
 cd "$(dirname "$0")/.."
 py=${PYTHON:-python3}
