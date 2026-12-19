@@ -54,7 +54,7 @@ The Cloud started a Player, the robot dialed it, and user_1 dialed both.
 Terminal 4: `> send hello player`
 - Terminals 2 and 3: `recv robot/r1/status {"source": "user", "type": "data", "detail": "hello player", ...}`
 
-## A5. Drive into steep terrain, react to the warning
+## A5. Drive into the terrain, react to the warning
 
 Terminal 4: `> forward 0.5`
 - Terminal 3: `recv robot/r1/command {"command": "forward", "speed": 0.5, "session_token": "<redacted>", ...}`, then `motor speed changed: (0.00, 0.00) -> (0.50, 0.50)`

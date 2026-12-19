@@ -30,6 +30,6 @@ BENCH := docker compose run --rm --no-deps -T --entrypoint sh robot -c
 
 bench:
 	docker compose build robot
-	$(BENCH) "python -m bench.latency"
+	$(BENCH) "exec python -m bench.latency"
 	$(BENCH) "ip link set lo mtu 1500 && tc qdisc add dev lo root netem $(LINK) && \
-		python -m bench.latency --label 'emulated link, each way $(LINK)'"
+		exec python -m bench.latency --label 'emulated link, each way $(LINK)'"

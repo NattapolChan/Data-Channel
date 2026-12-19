@@ -33,7 +33,7 @@
 | Encoding | Protobuf (`proto/control.proto`) | Protobuf (`proto/messages.proto`) |
 | For | register, heartbeat, list, connect, disconnect, session setup | sensor, processed, command, status |
 
-Every node in data-plane connects only to the endpoints Cloud assigns. We assume that this connection is not blocked / is discoverable.
+Every node in data-plane connects only to the endpoint the Cloud assigns. We assume that this connection is reachable.
 
 We use Go for the control-plane (better concurrency control, strict type), Python for the data-plane (official Zenoh bindings).
 
@@ -110,10 +110,12 @@ Any failure during connection revert everything back and delete the session
 ## Message Spec
 | Topic | Publisher | Subscriber(s) | Payload (logged as JSON) |
 | :--- | :--- | :--- | :--- |
-| `robot/{id}/sensor` | Robot | Player, User | `SensorData {"state": 25.5, "ts_ns": ...}` |
-| `robot/{id}/command` | User | Robot | `Command {"command": "forward" or "stop", "speed": 0.5, "session_token": "...", "ts_ns": ...}` |
-| `robot/{id}/processed` | Player | User | `ProcessedData {"state": 30.7, "status": "normal" or "warning", "ts_ns": ...}` |
-| `robot/{id}/status` | Any | All | `StatusEvent {"source": ..., "type": ..., "detail": ..., "ts_ns": ...}`, types below. A node never receives its own messages (Zenoh `Locality.REMOTE`). |
+| `robot/{id}/sensor` | Robot | Player, User | `SensorData {"state": 25.5, "ts_ns": "..."}` |
+| `robot/{id}/command` | User | Robot | `Command {"command": "forward", "speed": 0.5, "session_token": "<redacted>", "ts_ns": "..."}`. `command` is `forward`, `backward`, `left`, `right` or `stop`. The token is redacted only in logs. |
+| `robot/{id}/processed` | Player | User | `ProcessedData {"state": 30.7, "status": "warning", "ts_ns": "..."}`. `status` is `normal` or `warning`. `ts_ns` is copied from the sensor message. |
+| `robot/{id}/status` | Any | All | `StatusEvent {"source": "robot", "type": "command_ack", "detail": "forward", "ts_ns": "..."}`, types below. A node never receives its own messages (Zenoh `Locality.REMOTE`). |
+
+`ts_ns` is UTC nanoseconds (`int64`, which Protobuf prints as a string in JSON).
 
 `status` events:
 | source | type | detail | When |

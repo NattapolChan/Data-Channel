@@ -66,7 +66,6 @@ class TerrainRobot:
         return terrain_height(self._x)
 
     def _move(self) -> None:
-        # only the average wheel speed moves it along the track; turning in place does not
         now = self._clock()
         dt, self._moved_at = now - self._moved_at, now
         self._x += sum(self.motors) / 2 * config.ROBOT_MAX_SPEED_MPS * dt

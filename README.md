@@ -24,7 +24,7 @@ See [ARCH.md](ARCH.md) for the full design
 
 ## Quick start (Docker)
 ```bash
-# 1. Cloud Service + one simulated robot (r1)
+# 1. Cloud Service + one simulated robot (robot r1 setup together with the same docker)
 docker compose up --build cloud robot
 
 # 2. In another terminal: the interactive User CLI
@@ -32,7 +32,8 @@ docker compose run --rm user --user-id user_1
 ```
 
 **Demos** ([EXAMPLE.md](EXAMPLE.md)):
-- A. Interactive: five terminals (Cloud, Player, robot, operator, log), each through docker
+We have two example demos:
+- A. Interactive: we need five terminals (Cloud, Player, robot, operator, log), each through docker
 - B. No-Input closed loop: `make cloud && scripts/demo.sh`
 
 The robot and Player logic in `examples/terrain.py` is for example case B. The core knows only the robot interface defined in `pkg/plugin.py`.
@@ -61,12 +62,7 @@ connected to r1 (session 3f2a...)
 > quit
 ```
 
-Command results go to stdout; every message a node receives is logged to stderr as JSON, e.g.
-```text
-recv robot/r1/command {"command": "forward", "speed": 0.5, "session_token": "...", "ts_ns": "..."}
-```
-
-To type commands without the log stream in the way, send stderr to a file and `tail -f` it in another terminal (see [EXAMPLE.md](EXAMPLE.md)):
+To type commands without the log stream in the way, we can send the log to a file and `tail -f` it in another terminal (see [EXAMPLE.md](EXAMPLE.md)):
 ```bash
 mkdir logs
 docker compose run --rm -T user --user-id user_1 2> logs/user_1.log   # or: python3 -m user.cli --user-id user_1 2> logs/user_1.log
@@ -117,7 +113,8 @@ scripts/outage.sh 2.5
 make bench
 
 # Concurrent test, N robots + N users connecting at the same time
-python3 -m bench.scale --sessions 5,10,25,50
+python3 -m bench.scale --sessions 10,50,100
+python3 -m bench.scale --sessions 150 --at-once 50   # more sessions, connecting 50 at a time
 
 # Control plane only: thousands of heartbeating robots against one Cloud
 python3 -m bench.control_load --robots 1000,5000,10000
@@ -130,26 +127,27 @@ Benchmark with `make bench`. The reported number is one way latency, following [
 - bare Zenoh: the same Zenoh config as our nodes
 - our e2e implementation: PubSub interface + Protobuf + logging message
 
-Each cell is p50  / p99.
+Each cell is p50 / p99 (p99 only with 100+ samples). Both tables come from one run of `make bench LINK="delay 25ms 5ms rate 20mbit loss 1%"`.
 
->> `make bench`
+Local:
+
 | payload | raw TCP | bare Zenoh | ours (without log) | ours |
-|---|---|---|---|
-| 64 B | 26 / 39 us | 108 / 156 us | 117 / 174 us |  144 / 216 us |
-| 1 KiB | 27 / 41 us | 108 / 151 us | 118 / 160 us | 148 / 215 us |
-| 64 KiB | 63 / 83 us | 150 / 340 us | 232 / 357 us | 414 / 578 us |
-| 1 MiB | 552 / 1463 us | 1.1 / 1.7 ms | 3.4 / 7.4 ms | 6.7 / 8.7 ms |
+|---|---|---|---|---|
+| 64 B | 26 / 44 us | 106 / 181 us | 117 / 174 us | 147 / 308 us |
+| 1 KiB | 27 / 43 us | 106 / 279 us | 118 / 160 us | 150 / 219 us |
+| 64 KiB | 63 / 91 us | 149 / 241 us | 232 / 357 us | 409 / 573 us |
+| 1 MiB | 568 / 1124 us | 1.1 / 2.6 ms | 3.4 / 7.4 ms | 6.7 / 9.9 ms |
 
-With emulated link (model ~4G network) (configured `tc netem`: 25 ms with stdev = 5 ms with 20 Mbps):
->> `make bench LINK="delay 25ms 5ms rate 20mbit loss 1%"`
-| payload | raw TCP | bare Zenoh | ours |
-|---|---|---|---|
-| 64 B | 27.4 / 33.3 ms | 27.6 / 34.7 ms | 28.4 / 35.3 ms |
-| 1 KiB | 27.8 / 34.6 ms | 27.4 / 34.3 ms | 28.4 / 34.9 ms |
-| 64 KiB | 55.9 ms | 56.4 ms | 56.6 ms |
-| 1 MiB | 754.0 ms | 731.9 ms | 764.4 ms |
+With emulated link (model ~4G network) (configured `tc netem`: 25 ms with stdev = 5 ms, 20 Mbps, 1% loss):
 
-With real network delay, latency overhead in implementation will be negligible.
+| payload | raw TCP | bare Zenoh | ours (without log) | ours |
+|---|---|---|---|---|
+| 64 B | 26.0 / 155.1 ms | 26.8 / 158.2 ms | 26.9 / 154.8 ms | 27.4 / 33.1 ms |
+| 1 KiB | 27.3 / 156.6 ms | 27.4 / 157.8 ms | 27.1 / 155.9 ms | 27.1 / 154.6 ms |
+| 64 KiB | 196.7 ms | 202.7 ms | 146.1 ms | 146.1 ms |
+| 1 MiB | 2503.9 ms | 2700.6 ms | 2785.7 ms | 2448.9 ms |
+
+With real network delay, latency overhead in implementation are negligible.
 
 ## Repository layout
 
@@ -169,6 +167,7 @@ With real network delay, latency overhead in implementation will be negligible.
 
 ## Assumptions
 
-- One user per robot at a time: only that user gets the `session_token`, so only it can command the robot, and it forms the triangle with a Player spawned by the Cloud. A second `connect` to the same robot is refused (`FAILED_PRECONDITION`).
-- Player process should exist only with active sessions so it is not leaking. A Player is spawned when a User connects to an `ONLINE` robot, and ends automatically when the User disconnects, the User's Zenoh liveliness drops, the Player can't reach the Robot for `ROBOT_LOSS_GRACE_S`, or the Robot went `OFFLINE`.
+- One user per robot at a time: only that user gets the `session_token`, so only it can command the robot, and it forms the triangle with a Player spawned by the Cloud. A second user `connect` to the same robot is refused (`FAILED_PRECONDITION`).
+- Player process should exist only with active sessions so it is not leaking. A Player is spawned when a User connects to an `ONLINE` robot, and the session ends automatically when the User disconnects, the User's Zenoh liveliness drops, the Player can't reach the Robot for `ROBOT_LOSS_GRACE_S`, or the Robot went `OFFLINE`.
+- Since network can drop, we should not force session to goes out and be cleaned up right away, we keep the session open up until keepalive limits.
 - Multi-host deployments assume clocks are already synced via NTP. Heartbeat leases and liveliness timeouts use local timers, but message timestamps (`ts_ns`) and rejecting stale commands, have to compare with clocks across machines.

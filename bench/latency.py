@@ -30,7 +30,7 @@ from pkg.status import publish_status
 HOST = "127.0.0.1"
 RID = "bench"
 PING, PONG = "bench/ping", "bench/pong"
-REPLY_TIMEOUT_S = 10.0
+REPLY_TIMEOUT_S = 30.0  # 1 MiB on a lossy link can take several seconds
 WARMUP_ROUNDS, WARMUP_S = 50, 0.3
 MIN_ROUNDS = 3  # for large messages on a slow link
 MIN_SAMPLES_FOR_P99 = 100
@@ -231,9 +231,12 @@ def main() -> None:
 
     sizes = [int(s) for s in args.sizes.split(",")]
     runs = {name: [] for name in LAYERS}
-    for _ in range(args.runs):
+    start = time.monotonic()
+    for i in range(args.runs):
         for name in LAYERS:  # interleaved, so a slow moment on the machine hits every layer
             runs[name].append(run_once(name, sizes, args.rounds, args.seconds))
+            print(f"run {i + 1}/{args.runs}: {name} done, {time.monotonic() - start:.0f} s so far",
+                  file=sys.stderr, flush=True)
 
     print(f"\n{args.label}: {platform.system()} {platform.machine()}, Python {platform.python_version()}, "
           f"Zenoh {version('eclipse-zenoh')}, {args.runs} runs")
